@@ -3,6 +3,9 @@
 //   import { ChessGame } from './game.js';
 //   const game = new ChessGame(canvas, { onChange: (state) => {}, onDrag: () => {} });
 //
+// It is always in one of three modes: 'play' (a game), 'exercise' (lessons and puzzles, led by the
+// caller through onSettled) or 'view' (stepping through a finished game).
+//
 // The canvas fills its parent element. Throws if WebGL is not available.
 
 import * as THREE from 'three';
@@ -12,19 +15,23 @@ import { LEVELS, findBestMove, positionKey } from './engine.js';
 import { BUILDERS } from './pieces.js';
 
 const MODEL = { k: 'vua', q: 'hau', r: 'xe', b: 'tuong', n: 'ma', p: 'tot' };
-const PIECE_NAME = { k: 'Vua', q: 'Hậu', r: 'Xe', b: 'Tượng', n: 'Mã', p: 'Tốt' };
+export const PIECE_NAME = { k: 'Vua', q: 'Hậu', r: 'Xe', b: 'Tượng', n: 'Mã', p: 'Tốt' };
 const SAN_LETTER = { K: 'V', Q: 'H', R: 'X', B: 'T', N: 'M' };
-const TEAM_NAME = { w: 'Son', b: 'Chàm' };
+export const TEAM_NAME = { w: 'Son', b: 'Chàm' };
 const TEAM = { w: 'son', b: 'cham' };
 const SHADOW_RADIUS = { vua: 118, hau: 108, tuong: 122, ma: 122, xe: 116, tot: 100 };
 
 const TOP_DOWN = 1.5605; // just short of 90°, so "up" stays defined
-const VIEWS = { son: [0, 0.86], cham: [Math.PI, 0.86], tren: [0, TOP_DOWN] }; // [yaw, pitch]
+const YAW = { w: 0, b: Math.PI };
+const PITCH = 0.86, PITCH_NARROW = 1.02; // upright screens have the height to look more from above
 const TRAY_SCALE = 0.52;
+const NARROW = 1.25; // below this width / height there is no room for captured pieces beside the board
+const SPEED = { cham: 1.7, vua: 1, nhanh: 0.5, tat: 0 }; // how long moves take, relative to normal
+
 
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const opponent = (color) => (color === 'w' ? 'b' : 'w');
-const localSan = (san) => san.replace(/[KQRBN]/g, (letter) => SAN_LETTER[letter]);
+export const localSan = (san) => san.replace(/[KQRBN]/g, (letter) => SAN_LETTER[letter]);
 const squareCenter = (square) => [
   (square.charCodeAt(0) - 97 - 3.5) * SQUARE,
   (3.5 - (Number(square[1]) - 1)) * SQUARE,
@@ -81,6 +88,9 @@ const PAINT = {
   moveThrough: markerMaterial(0x2f7a55, 0.6, { depthTest: false }), // visible through pieces in front
   selected: markerMaterial(0x2f7a55, 0.5),
   lastMove: markerMaterial(0x35689a, 0.55),
+  goal: markerMaterial(0x8f2415, 0.9),
+  goalThrough: markerMaterial(0x8f2415, 0.45, { depthTest: false }),
+  goalFill: markerMaterial(0xd8432b, 0.4),
   hint: markerMaterial(0x8f2415, 0.6),
   hintThrough: markerMaterial(0x8f2415, 0.6, { depthTest: false }),
   check: markerMaterial(0xd8432b, 0.75),
@@ -95,13 +105,27 @@ export class ChessGame {
    * @param {(state: object) => void} [options.onChange]  called with everything the UI shows
    * @param {() => void} [options.onDrag]                 the player started turning the board by hand
    * @param {(name: 'move'|'capture'|'check'|'end') => void} [options.onSound]
+   * @param {(move: object) => void} [options.onMove]     a move was made, before its animation
+   * @param {(move: object) => void} [options.onSettled]  a move finished its animation
+   * @param {(ms: number) => number} [options.thinkTime]  shortens the computer's thinking time to suit the clock
+   * @param {object} [options.settings]                   see configure()
    * @param {object} [options.saved]                      a game from save(), to carry on with
    */
-  constructor(canvas, { onChange = () => {}, onDrag = () => {}, onSound = () => {}, saved = null } = {}) {
+  constructor(canvas, {
+    onChange = () => {}, onDrag = () => {}, onSound = () => {}, onMove = () => {}, onSettled = () => {},
+    thinkTime = (ms) => ms, settings = {}, saved = null,
+  } = {}) {
     this.canvas = canvas;
     this.onChange = onChange;
     this.onDrag = onDrag;
     this.onSound = onSound;
+    this.onMove = onMove;
+    this.onSettled = onSettled;
+    this.thinkTime = thinkTime;
+    this.settings = {
+      confirm: false, autoQueen: false, targets: true, lastMove: true, coords: true, flip: false,
+      speed: 'vua', view: 'nghieng', board: 'go', ...settings,
+    };
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace; // the print shader writes final colours
@@ -112,15 +136,20 @@ export class ChessGame {
     this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(24, 1, 500, 24000);
-    [this.yaw, this.pitch] = VIEWS.son;
     this.cameraGoal = null;
+    this.bottom = 'w'; // the side nearest the viewer
 
     this.pieceLayer = new THREE.Group();
     this.markerLayer = new THREE.Group();
     this.trayLayer = new THREE.Group();
     this.scene.add(this.pieceLayer, this.markerLayer, this.trayLayer);
 
+    this.mode = 'play';
     this.chess = new Chess();
+    this.ended = null; // { title, note, winner } when a game ends by resignation, time or agreement
+    this.goals = []; // squares to reach, in an exercise
+    this.locked = false; // the exercise is not waiting for a move
+    this.review = null; // { start, moves, ply } in 'view' mode
     this.player = 'w'; // the side the person plays; null for two players
     this.level = 'vua'; // a key of LEVELS
     this.pieces = new Map(); // square -> piece group
@@ -134,6 +163,7 @@ export class ChessGame {
     this.cursor = null; // keyboard cursor square
     this.clearSelection();
     if (saved) this.restore(saved);
+    [this.yaw, this.pitch] = this.homeView(this.player || 'w');
 
     this.raycaster = new THREE.Raycaster();
     this.boardPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -159,10 +189,30 @@ export class ChessGame {
       }
     }
     if (this.disposed) return;
-    this.scene.add(createBoard());
+    this.drawBoard();
     this.ready = true;
     this.resize();
     this.refresh();
+  }
+
+  // Changes any of the settings, at any time.
+  configure(settings) {
+    const before = this.settings;
+    this.settings = { ...before, ...settings };
+    if (!this.ready) return;
+    if (before.board !== this.settings.board || before.coords !== this.settings.coords) this.drawBoard();
+    if (before.view !== this.settings.view) this.lookFrom(this.bottom);
+    this.pending = null;
+    this.update();
+  }
+
+  drawBoard() {
+    if (this.board) {
+      this.scene.remove(this.board);
+      this.board.traverse(({ material }) => { material?.uniforms?.map?.value?.dispose(); material?.dispose(); });
+    }
+    this.board = createBoard({ colors: this.settings.board, coordinates: this.settings.coords });
+    this.scene.add(this.board);
   }
 
   // ---------------------------------------------------------- saved games ---
@@ -173,55 +223,131 @@ export class ChessGame {
       moves: moves.map((move) => move.san),
       player: this.player,
       level: this.level,
+      ended: this.ended,
     };
   }
 
   // Anything unreadable is ignored, which leaves a new game.
-  restore({ start, moves, player, level }) {
+  restore({ start, moves, player, level, ended }) {
     try {
       const chess = new Chess(start);
       for (const move of moves) chess.move(move);
       this.chess = chess;
+      this.ended = ended ?? null;
       if ([null, 'w', 'b'].includes(player)) this.player = player;
       if (Object.hasOwn(LEVELS, level)) this.level = level;
-      if (this.player === 'b') [this.yaw, this.pitch] = VIEWS.cham;
     } catch (err) {
       console.warn('Could not restore the saved game:', err);
     }
   }
 
   // ------------------------------------------------------------- commands ---
-  newGame() {
-    if (!this.ready) return;
+  enter(mode) {
     this.interrupt();
-    this.chess.reset();
+    this.mode = mode;
+    this.ended = null;
+    this.goals = [];
+    this.locked = false;
+    this.review = null;
+  }
+
+  newGame({ player = this.player, level = this.level } = {}) {
+    if (!this.ready) return;
+    this.enter('play');
+    this.player = player;
+    this.level = level;
+    this.chess = new Chess();
+    this.lookFrom(player || 'w');
     this.refresh();
   }
 
-  undo() {
+  // Carries on with a game from save().
+  openGame(saved) {
     if (!this.ready) return;
+    this.enter('play');
+    this.chess = new Chess();
+    this.restore(saved);
+    this.lookFrom(this.player || (this.settings.flip ? this.chess.turn() : 'w'));
+    this.refresh();
+  }
+
+  // Ends the game for a reason that is not on the board.
+  finish(ended) {
+    if (this.mode !== 'play' || this.result) return;
+    this.interrupt();
+    this.ended = ended;
+    this.onSound('end');
+    this.update();
+  }
+
+  undo() {
+    if (!this.ready || this.mode !== 'play' || this.result) return;
     this.interrupt();
     this.chess.undo();
     // against the computer, go back to the person's own turn
     if (this.player && this.chess.turn() !== this.player) this.chess.undo();
+    if (!this.player && this.settings.flip) this.lookFrom(this.chess.turn());
     this.refresh();
   }
 
-  setPlayer(color) {
+  // --- exercises ---
+  // Sets up a position for the player. Kings may be missing. The caller reacts in onSettled.
+  openExercise({ fen, player = 'w', goals = [], locked = false }) {
     if (!this.ready) return;
-    this.interrupt();
-    this.player = color;
-    if (color) this.setView(TEAM[color]);
+    this.enter('exercise');
+    this.player = player;
+    this.goals = goals;
+    this.locked = locked;
+    this.chess = new Chess(fen, { skipValidation: true });
+    this.lookFrom(player);
     this.refresh();
   }
 
-  setLevel(level) {
+  // Lets the player move again without a reply. This forgets the moves so far.
+  keepTurn(goals) {
+    const fen = this.chess.fen().split(' ');
+    fen[1] = this.player;
+    fen[3] = '-';
+    this.chess.load(fen.join(' '), { skipValidation: true });
+    this.goals = goals;
+    this.update();
+  }
+
+  lock(locked) {
+    this.locked = locked;
+    this.clearSelection();
+    this.update();
+  }
+
+  // --- stepping through a finished game ---
+  openReview({ start, moves, player }, ply = moves.length) {
     if (!this.ready) return;
-    this.level = level;
-    if (this.hinting || !this.worker) { this.notify(); return; }
-    this.stopThinking(); // think again at the new level
-    this.notify();
-    this.playComputer();
+    this.enter('view');
+    this.player = player;
+    this.review = { start, moves, ply: -1 };
+    this.lookFrom(player || 'w');
+    this.goTo(ply);
+  }
+
+  goTo(ply) {
+    const { review } = this;
+    if (!review) return;
+    const to = clamp(ply, 0, review.moves.length);
+    this.hint = null;
+    if (to === review.ply + 1 && !this.moving && review.ply >= 0) { // one step on: show it as a move
+      review.ply = to;
+      this.play(review.moves[to - 1]);
+      return;
+    }
+    review.ply = to;
+    this.chess = new Chess(review.start);
+    for (const move of review.moves.slice(0, to)) this.chess.move(move);
+    this.refresh();
+  }
+
+  showHint(move) {
+    this.hint = move;
+    this.update();
   }
 
   // Shows a good move for the side to play.
@@ -233,8 +359,30 @@ export class ChessGame {
     const move = await this.think(LEVELS.kho);
     if (!move) return; // something else happened meanwhile
     this.hinting = false;
-    this.hint = move;
+    this.showHint(move);
+  }
+
+  // Asks the computer for a draw. True, false, or null when the game moved on meanwhile.
+  async offerDraw() {
+    if (!this.canPlay || !this.player || this.hinting) return null;
+    this.clearSelection();
+    this.hinting = true;
     this.update();
+    const move = await this.think(LEVELS.kho);
+    if (!move) return null;
+    this.hinting = false;
+    this.update();
+    // it accepts when it is clearly worse, or when a long game is level
+    return move.score > 150 || (Math.abs(move.score) < 40 && this.chess.history().length >= 60);
+  }
+
+  // The move waiting for a yes or no, when moves have to be confirmed.
+  confirm(yes) {
+    const { pending } = this;
+    if (!pending) return;
+    this.pending = null;
+    if (yes) this.play(pending);
+    else { this.clearSelection(); this.update(); }
   }
 
   promote(type) {
@@ -244,13 +392,47 @@ export class ChessGame {
   loadFen(fen) {
     if (!this.ready) return;
     this.interrupt();
+    this.ended = null;
     this.chess.load(fen);
     this.refresh();
   }
 
+  // The [yaw, pitch] a side sees by default.
+  homeView(color) {
+    return this.settings.view === 'tren' ? [YAW[color], TOP_DOWN] : this.sideView(color);
+  }
+
+  sideView(color) {
+    const { clientWidth, clientHeight } = this.canvas.parentElement;
+    return [YAW[color], clientWidth < clientHeight * NARROW ? PITCH_NARROW : PITCH];
+  }
+
+  lookFrom(color) {
+    this.bottom = color;
+    this.turnTo(...this.homeView(color));
+  }
+
   setView(name) {
-    // looking from above keeps whichever side is nearer at the bottom
-    const [yaw, pitch] = name === 'tren' ? [Math.cos(this.yaw) < 0 ? Math.PI : 0, TOP_DOWN] : VIEWS[name];
+    if (name === 'tren') {
+      // looking from above keeps whichever side is nearer at the bottom
+      const yaw = this.cameraGoal ? this.cameraGoal[0] : this.yaw;
+      this.bottom = Math.cos(yaw) < 0 ? 'b' : 'w';
+      this.turnTo(YAW[this.bottom], TOP_DOWN);
+    } else {
+      this.bottom = name === 'son' ? 'w' : 'b';
+      this.turnTo(...this.sideView(this.bottom));
+    }
+    this.notify();
+  }
+
+  // Goes round the views: this side, from above, the other side.
+  nextView() {
+    const pitch = this.cameraGoal ? this.cameraGoal[1] : this.pitch;
+    if (pitch < TOP_DOWN - 0.05) this.setView('tren');
+    else this.setView(TEAM[opponent(this.bottom)]);
+  }
+
+  turnTo(yaw, pitch) {
     const nearest = yaw + Math.round((this.yaw - yaw) / (2 * Math.PI)) * 2 * Math.PI;
     if (this.reducedMotion.matches || !this.ready) {
       this.yaw = nearest;
@@ -276,6 +458,7 @@ export class ChessGame {
     this.selected = null;
     this.targets = [];
     this.promotion = null;
+    this.pending = null;
   }
 
   interrupt() {
@@ -300,9 +483,23 @@ export class ChessGame {
     this.notify();
   }
 
+  // How the game ended: { title, note, winner: 'w' | 'b' | null }, or null while it goes on.
+  get result() {
+    if (this.ended) return this.ended;
+    const { chess } = this;
+    if (this.mode === 'exercise' || !chess.isGameOver()) return null;
+    const team = TEAM_NAME[chess.turn()], winner = opponent(chess.turn());
+    if (chess.isCheckmate()) return { title: 'Chiếu hết', note: `Phe ${TEAM_NAME[winner]} thắng`, winner };
+    let note = '50 nước không ăn quân, không đi Tốt';
+    if (chess.isStalemate()) note = `Phe ${team} hết nước đi`;
+    else if (chess.isInsufficientMaterial()) note = 'Hai bên không còn đủ quân để thắng';
+    else if (chess.isThreefoldRepetition()) note = 'Thế cờ lặp lại ba lần';
+    return { title: 'Hòa cờ', note, winner: null };
+  }
+
   get canPlay() {
-    return this.ready && !this.moving && !this.chess.isGameOver() &&
-      (!this.player || this.chess.turn() === this.player);
+    if (!this.ready || this.moving || this.mode === 'view' || this.locked || this.result) return false;
+    return !this.player || this.chess.turn() === this.player;
   }
 
   isTarget(square) {
@@ -312,16 +509,24 @@ export class ChessGame {
   // Selects a piece, or plays the selected piece to a square.
   tap(square) {
     if (!this.canPlay) return;
-    this.stopThinking(); // the player has decided, so drop any hint
+    if (!this.hint || square !== this.hint.from) this.stopThinking(); // keep a hint while it is followed
     const moves = square ? this.targets.filter((move) => move.to === square) : [];
+    const again = this.pending?.to === square; // a second tap on the square is a yes
     this.promotion = null;
-    if (moves.length > 1) { // one move per promotion piece: ask which
-      this.promotion = moves[0];
-      this.update();
-      return;
-    }
+    this.pending = null;
     if (moves.length) {
-      this.play({ from: moves[0].from, to: moves[0].to });
+      const { from, to } = moves[0];
+      const request = moves.length > 1 ? { from, to, promotion: 'q' } : { from, to };
+      const inGame = this.mode === 'play'; // exercises always ask for the piece, and never to confirm
+      if (moves.length > 1 && !(inGame && this.settings.autoQueen)) {
+        this.promotion = moves[0]; // one move per promotion piece: ask which
+      } else if (inGame && this.settings.confirm && !again) {
+        this.pending = request;
+      } else {
+        this.play(request);
+        return;
+      }
+      this.update();
       return;
     }
     const piece = square && this.chess.get(square);
@@ -341,6 +546,7 @@ export class ChessGame {
     this.stopThinking();
     this.clearSelection();
     this.moving = true;
+    this.onMove(move);
 
     const piece = this.pieces.get(move.from);
     this.pieces.delete(move.from);
@@ -377,17 +583,20 @@ export class ChessGame {
           this.pieceLayer.add(promoted);
           this.pieces.set(move.to, promoted);
         }
-        this.onSound(this.chess.isGameOver() ? 'end' : this.chess.isCheck() ? 'check' : move.captured ? 'capture' : 'move');
+        this.onSound(this.result ? 'end' : this.chess.isCheck() ? 'check' : move.captured ? 'capture' : 'move');
+        if (this.mode === 'play' && !this.player && this.settings.flip && !this.result) this.lookFrom(this.chess.turn());
         this.update();
+        this.onSettled(move);
         this.playComputer();
       },
     });
   }
 
   async playComputer() {
-    if (!this.ready || this.moving || this.chess.isGameOver()) return;
+    if (!this.ready || this.moving || this.mode !== 'play' || this.result) return;
     if (!this.player || this.chess.turn() === this.player) return;
-    const move = await this.think(LEVELS[this.level]);
+    const level = LEVELS[this.level];
+    const move = await this.think({ ...level, ms: this.thinkTime(level.ms) });
     if (move) this.play(move);
   }
 
@@ -435,40 +644,42 @@ export class ChessGame {
 
   // ------------------------------------------------------------- UI state ---
   describe() {
-    const { chess } = this;
-    const team = TEAM_NAME[chess.turn()], other = TEAM_NAME[opponent(chess.turn())];
-    if (chess.isCheckmate()) return ['Chiếu hết', `Phe ${other} thắng`];
-    if (chess.isStalemate()) return ['Hòa cờ', `Phe ${team} hết nước đi`];
-    if (chess.isInsufficientMaterial()) return ['Hòa cờ', 'Hai bên không còn đủ quân để thắng'];
-    if (chess.isThreefoldRepetition()) return ['Hòa cờ', 'Thế cờ lặp lại ba lần'];
-    if (chess.isDraw()) return ['Hòa cờ', '50 nước không ăn quân, không đi Tốt'];
+    const { chess, result } = this;
+    if (result) return [result.title, result.note];
     if (this.promotion) return ['Phong cấp', 'Chọn quân thay cho Tốt'];
+    if (this.pending) return ['Xác nhận', `${PIECE_NAME[chess.get(this.pending.from).type]} ${this.pending.from} đến ${this.pending.to}?`];
     let hint = 'Chọn một quân để đi';
     if (this.player && chess.turn() !== this.player) hint = 'Máy đang nghĩ';
-    else if (this.hinting) hint = 'Đang tìm gợi ý';
+    else if (this.hinting) hint = 'Máy đang tính';
     else if (this.hint) hint = `Gợi ý: ${PIECE_NAME[chess.get(this.hint.from).type]} ${this.hint.from} đến ${this.hint.to}`;
-    else if (this.selected) hint = `${PIECE_NAME[chess.get(this.selected).type]} ${this.selected}: chọn ô có dấu xanh`;
+    else if (this.selected) hint = `${PIECE_NAME[chess.get(this.selected).type]} ${this.selected}: ${this.settings.targets ? 'chọn ô có dấu xanh' : 'chọn ô để đến'}`;
     else if (this.cursor) hint = `Đang ở ô ${this.cursor}`;
-    return [`Lượt phe ${team}`, chess.isCheck() ? `Vua đang bị chiếu. ${hint}` : hint];
+    return [`Lượt phe ${TEAM_NAME[chess.turn()]}`, chess.isCheck() ? `Vua đang bị chiếu. ${hint}` : hint];
   }
 
   notify() {
     if (this.disposed) return;
-    const moves = this.chess.history().map(localSan);
-    const rows = [];
-    for (let i = 0; i < moves.length; i += 2) rows.push([i / 2 + 1, moves[i], moves[i + 1] || '']);
+    const played = this.chess.history({ verbose: true });
     const [title, note] = this.describe();
+    const taken = { w: [], b: [] }; // what each side has captured
+    for (const move of played) if (move.captured) taken[move.color].push(move.captured);
     this.onChange({
       ready: this.ready,
+      mode: this.mode,
       title,
       note,
-      rows: rows.reverse(),
+      moves: played.map((move) => localSan(move.san)),
+      ply: this.review ? this.review.ply : played.length,
+      taken,
+      turn: this.chess.turn(),
+      bottom: this.bottom,
       promoting: !!this.promotion,
-      canUndo: moves.length > (this.player === 'b' ? 1 : 0),
+      confirming: !!this.pending,
+      canUndo: !this.result && played.length > (this.player === 'b' ? 1 : 0),
       canHint: this.canPlay && !this.hinting,
       player: this.player,
       level: this.level,
-      over: this.chess.isGameOver(),
+      result: this.moving ? null : this.result,
     });
   }
 
@@ -517,7 +728,7 @@ export class ChessGame {
   drawMarkers() {
     this.markerLayer.clear();
     const last = this.chess.history({ verbose: true }).at(-1);
-    if (last) for (const square of [last.from, last.to]) this.mark(square, MARKER.square, PAINT.lastMove, 2);
+    if (last && this.settings.lastMove) for (const square of [last.from, last.to]) this.mark(square, MARKER.square, PAINT.lastMove, 2);
     if (this.chess.isCheck()) {
       const [king] = this.chess.findPiece({ type: 'k', color: this.chess.turn() });
       this.mark(king, MARKER.square, PAINT.check, 2.4);
@@ -531,7 +742,13 @@ export class ChessGame {
       this.mark(this.hint.to, MARKER.square, PAINT.hint, 2.8);
       this.mark(this.hint.to, MARKER.frame, PAINT.hintThrough, 3.3, 10);
     }
-    for (const square of new Set(this.targets.map((move) => move.to))) {
+    for (const square of this.goals) {
+      this.mark(square, MARKER.square, PAINT.goalFill, 2.6);
+      this.mark(square, MARKER.frame, PAINT.goal, 3.1);
+      this.mark(square, MARKER.ring, PAINT.goalThrough, 3.3, 10);
+    }
+    if (this.pending) this.mark(this.pending.to, MARKER.square, PAINT.selected, 2.9);
+    if (this.settings.targets || this.mode === 'exercise') for (const square of new Set(this.targets.map((move) => move.to))) {
       const captures = this.targets.some((move) => move.to === square && move.captured);
       const shape = captures ? MARKER.ring : MARKER.dot;
       this.mark(square, shape, PAINT.move, 3.2);
@@ -542,7 +759,8 @@ export class ChessGame {
   }
 
   animate(piece, { x, z, scale = piece.scale.x, hop, ms, done }) {
-    if (this.reducedMotion.matches) {
+    ms *= SPEED[this.settings.speed] ?? 1;
+    if (this.reducedMotion.matches || !ms) {
       piece.position.set(x, 0, z);
       piece.scale.setScalar(scale);
       this.requestFrame();
@@ -601,8 +819,10 @@ export class ChessGame {
   render() {
     const { yaw, pitch, camera } = this;
     // step back on narrow screens, and at diagonal angles where the board is widest
-    const distance = Math.max(7400, 10100 / camera.aspect) * (1 + 0.36 * Math.abs(Math.sin(2 * yaw)));
-    const centerX = 210; // leaves room for the captured pieces
+    const narrow = camera.aspect < NARROW;
+    const distance = Math.max(7400, (narrow ? 8500 : 10100) / camera.aspect) * (1 + 0.36 * Math.abs(Math.sin(2 * yaw)));
+    const centerX = narrow ? 0 : 210; // leaves room for the captured pieces
+    this.trayLayer.visible = !narrow;
     camera.position.set(
       distance * Math.sin(yaw) * Math.cos(pitch) + centerX,
       20 + distance * Math.sin(pitch),

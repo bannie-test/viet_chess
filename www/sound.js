@@ -1,21 +1,26 @@
 // Short sounds made in code: wooden pieces, a drum for check, a bronze gong for the end of a game.
 
 export class Sound {
-  constructor(on = true) {
-    this.on = on;
+  constructor() {
+    this.volume = 0.7; // 0 to 1
     this.context = null;
   }
 
   play(name) {
-    if (!this.on) return;
+    if (!this.volume) return;
     try {
-      this.context ??= new AudioContext();
+      if (!this.context) {
+        this.context = new AudioContext();
+        this.output = this.context.createGain();
+        this.output.connect(this.context.destination);
+      }
+      this.output.gain.value = this.volume * 1.4;
       // browsers keep audio suspended until the first tap
       if (this.context.state === 'suspended') this.context.resume();
       this[name](this.context.currentTime + 0.01);
     } catch (err) {
       console.warn('No sound:', err);
-      this.on = false;
+      this.volume = 0;
     }
   }
 
@@ -26,7 +31,7 @@ export class Sound {
     wave.frequency.exponentialRampToValueAtTime(to, at + seconds);
     gain.gain.setValueAtTime(volume, at);
     gain.gain.exponentialRampToValueAtTime(0.0001, at + seconds);
-    wave.connect(gain).connect(this.context.destination);
+    wave.connect(gain).connect(this.output);
     wave.start(at);
     wave.stop(at + seconds);
   }
@@ -43,6 +48,11 @@ export class Sound {
 
   check(at) {
     for (const beat of [0, 0.16]) this.tone(at + beat, { from: 170, to: 70, seconds: 0.28, volume: 0.6 });
+  }
+
+  // low on time
+  time(at) {
+    for (const beat of [0, 0.14, 0.28]) this.tone(at + beat, { from: 880, seconds: 0.09, volume: 0.25, type: 'triangle' });
   }
 
   end(at) {

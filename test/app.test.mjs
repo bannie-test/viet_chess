@@ -27,8 +27,14 @@ after(async () => { await browser?.close(); server?.close(); });
 
 // Opens the game and hands `play` some helpers; also fails on page errors and requests to other hosts.
 async function open(options, play) {
-  const { init, ...page } = options;
+  const { init, store = {}, start = 'may', ...page } = options;
   const context = await browser.newContext(page);
+  // keep what the page stores across reloads, but begin with `store`
+  await context.addInitScript((values) => {
+    if (sessionStorage.getItem('begun')) return;
+    sessionStorage.setItem('begun', '1');
+    for (const [key, value] of Object.entries(values)) localStorage.setItem(key, JSON.stringify(value));
+  }, { introSeen: true, ...store });
   if (init) await context.addInitScript(init);
   const p = await context.newPage();
   const problems = [];
@@ -38,11 +44,19 @@ async function open(options, play) {
   const ready = () => p.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 20000 });
   await p.goto(base);
   await ready();
+  const choose = (name, value) => p.check(`#setup input[name=${name}][value="${value}"]`, { force: true });
+  if (start) { await choose('opponent', start); await p.click('#start'); }
   const moves = () => p.evaluate(() => game.chess.history());
   const note = () => p.textContent('#note');
-  const idle = () => p.waitForFunction(() => !game.moving && !game.worker && (!game.player || game.chess.isGameOver() || game.chess.turn() === game.player), null, { timeout: 20000 });
+  const idle = () => p.waitForFunction(() => !game.moving && !game.worker && (game.mode !== 'play' || !game.player || game.result || game.chess.turn() === game.player), null, { timeout: 20000 });
   const tap = async (...squares) => { for (const s of squares) await p.evaluate((sq) => game.tap(sq), s); };
   const load = (fen) => p.evaluate((f) => game.loadFen(f), fen);
+  // plays a move by hand, like 'e2e4' or 'e7e8q'
+  const go = async (text) => {
+    await tap(text.slice(0, 2), text.slice(2, 4));
+    if (text[4]) await p.click(`[data-promote=${text[4]}]`);
+    await p.waitForFunction(() => !game.moving);
+  };
   // every model on the board stands where the rules say it does
   const inSync = () => p.evaluate(() => {
     const squares = game.chess.board().flat().filter(Boolean);
@@ -51,13 +65,16 @@ async function open(options, play) {
       return piece && piece.type === s.type && piece.color === s.color;
     });
   });
-  await play({ p, moves, note, idle, tap, load, inSync, ready });
+  const saved = (key) => p.evaluate((k) => JSON.parse(localStorage.getItem(k)), key);
+  await play({ p, moves, note, idle, tap, go, load, inSync, ready, choose, saved });
   assert.deepEqual(problems, []);
   await context.close();
 }
 
+const NEAR_MATE = '6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1';
+
 describe('game', { concurrency: 3 }, () => {
-  test('plays the computer, takes back and starts again', () => open({}, async ({ p, moves, note, idle, tap, inSync }) => {
+  test('plays the computer and takes back, also while it is thinking', () => open({}, async ({ p, moves, note, idle, tap, inSync }) => {
     await tap('e2');
     assert.equal(await note(), 'Tốt e2: chọn ô có dấu xanh');
     await tap('e4');
@@ -68,35 +85,40 @@ describe('game', { concurrency: 3 }, () => {
     assert.equal((await moves()).length, 0);
     await tap('d2', 'd4');
     await p.waitForFunction(() => game.worker);
-    await p.click('#undo'); // while the computer is thinking
+    await p.click('#undo');
     await p.waitForTimeout(1500);
-    assert.equal((await moves()).length, 0);
-    await tap('d2', 'd4');
-    await idle();
-    await p.click('#newGame');
-    assert.equal(await p.textContent('#newGame'), 'Bỏ ván này?');
-    await p.click('#newGame');
     assert.equal((await moves()).length, 0);
     assert.ok(await inSync());
   }));
 
-  test('keeps the game, level and sound setting after a restart', () => open({}, async ({ p, moves, idle, tap, inSync, ready }) => {
-    await p.click('[data-level=de]');
-    await p.click('#sound');
+  test('offers to resume the game after a restart, with its level and clock', () => open({ start: null }, async ({ p, moves, idle, tap, inSync, ready, choose }) => {
+    assert.ok(!(await p.isVisible('#resume')));
+    await choose('level', 'de');
+    await choose('time', '5+0');
+    await p.click('#start');
     await tap('g1', 'f3');
     await idle();
     const before = await moves();
     await p.reload();
     await ready();
+    await p.click('#resume');
     assert.deepEqual(await moves(), before);
     assert.ok(await inSync());
-    assert.equal(await p.getAttribute('[data-level=de]', 'aria-pressed'), 'true');
-    assert.equal(await p.textContent('#sound'), 'Âm thanh: tắt');
+    assert.equal(await p.textContent('#seatTop b'), 'Máy (Dễ)');
+    assert.match(await p.textContent('#seatBottom time'), /^4:\d\d$|^5:00$/);
+    // starting over asks first
+    await p.click('#leave');
+    await p.click('#start');
+    await p.click('#questionNo');
+    assert.ok(await p.isVisible('#home'));
+    await p.click('#start');
+    await p.click('#questionYes');
+    await p.waitForFunction(() => !game.chess.history().length);
   }));
 
-  test('restarts the computer if the app was closed on its turn', () => open(
-    { init: () => localStorage.setItem('game', JSON.stringify({ start: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', moves: ['e4'], player: 'w', level: 'de' })) },
-    async ({ moves, idle }) => { await idle(); assert.equal((await moves()).length, 2); },
+  test('lets the computer move first if the app was closed on its turn', () => open(
+    { start: null, store: { game: { start: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', moves: ['e4'], player: 'w', level: 'de' } } },
+    async ({ p, moves, idle }) => { await p.click('#resume'); await idle(); assert.equal((await moves()).length, 2); },
   ));
 
   test('gives a legal hint without playing it', () => open({}, async ({ p, moves, note }) => {
@@ -106,31 +128,123 @@ describe('game', { concurrency: 3 }, () => {
     assert.equal((await moves()).length, 0);
   }));
 
-  test('castles, captures en passant, promotes, and ends the game', () => open({}, async ({ p, note, idle, tap, load, inSync }) => {
-    await p.click('[data-player=""]');
-    assert.ok(!(await p.isVisible('#levels')));
+  test('castles, captures en passant and promotes', () => open({ start: 'nguoi' }, async ({ p, note, go, load, inSync }) => {
     await load('r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1');
-    await tap('e1', 'g1'); await idle(); await tap('e8', 'c8'); await idle();
+    await go('e1g1'); await go('e8c8');
     assert.ok(await inSync());
     await load('4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1');
-    await tap('e5', 'd6'); await idle();
+    await go('e5d6');
     assert.ok(await inSync());
     await load('3nk3/2P5/8/8/8/8/8/4K3 w - - 0 1');
-    await tap('c7', 'd8');
-    await p.click('[data-promote=n]'); await idle();
+    await go('c7d8n');
     assert.ok(await inSync());
     assert.ok(!(await p.isVisible('#promotion')));
     await load('7k/8/5KQ1/8/8/8/8/8 w - - 0 1');
-    await tap('g6', 'f7'); await idle();
+    await go('g6f7');
     assert.equal(await note(), 'Phe Chàm hết nước đi');
-    await p.click('#again');
-    await load('6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1');
-    await tap('a1', 'a8');
+  }));
+
+  test('records a finished game, reviews and analyses it, and rematches with colours swapped', () => open({}, async ({ p, go, load, idle, saved, moves }) => {
+    await load(NEAR_MATE);
+    await go('a1a8');
     await p.waitForSelector('#result[open]');
     assert.equal(await p.textContent('#resultTitle'), 'Chiếu hết');
     assert.equal(await p.textContent('#resultNote'), 'Phe Son thắng');
-    await p.click('#again');
-    assert.equal(await p.evaluate(() => game.chess.fen().split(' ')[0]), 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR');
+    assert.equal(await saved('game'), null);
+    assert.equal((await saved('history')).length, 1);
+    await p.click('#toReview');
+    await p.click('[data-go=first]');
+    assert.deepEqual(await moves(), []);
+    await p.click('[data-go=next]');
+    await p.waitForFunction(() => !game.moving);
+    assert.deepEqual(await moves(), ['Ra8#']);
+    await p.click('#analyse');
+    await p.waitForSelector('#counts:not([hidden])', { timeout: 15000, state: 'attached' });
+    assert.equal(await p.textContent('#reviewNote'), 'Nước hay nhất');
+    await p.click('#leave');
+    assert.match(await p.textContent('#historyList'), /Bạn thắng/);
+    // another game, then swap sides
+    await p.click('#history [data-back]');
+    await p.click('#start');
+    await load(NEAR_MATE);
+    await go('a1a8');
+    await p.click('#rematch');
+    await p.waitForFunction(() => game.player === 'b' && game.chess.history().length === 1, null, { timeout: 15000 });
+    await idle();
+    assert.equal(await p.textContent('#seatBottom b'), 'Bạn');
+  }));
+
+  test('resigns and agrees a draw after asking', () => open({ start: 'nguoi' }, async ({ p, go, saved }) => {
+    await go('e2e4');
+    await p.click('#resign');
+    await p.click('#questionNo');
+    assert.equal(await p.evaluate(() => game.result), null);
+    await p.click('#draw');
+    await p.click('#questionYes');
+    await p.waitForSelector('#result[open]');
+    assert.equal(await p.textContent('#resultNote'), 'Hai bên đồng ý hòa');
+    await p.click('#rematch');
+    await p.waitForFunction(() => !game.result);
+    await go('e2e4');
+    await p.click('#resign');
+    await p.click('#questionYes');
+    await p.waitForSelector('#result[open]');
+    assert.equal(await p.textContent('#resultNote'), 'Phe Son thắng');
+    assert.deepEqual((await saved('history')).map((g) => g.winner), ['w', null]);
+  }));
+
+  test('the computer answers a draw offer by the position', () => open({}, async ({ p, load }) => {
+    await load('q3k3/8/8/8/8/8/8/4K3 w - - 0 1'); // it is winning
+    assert.equal(await p.evaluate(() => game.offerDraw()), false);
+    await load('4k3/8/8/8/8/8/8/Q3K3 w - - 0 1'); // it is losing
+    assert.equal(await p.evaluate(() => game.offerDraw()), true);
+  }));
+
+  test('loses on time, and the clock waits while another screen is open', () => open({ start: null }, async ({ p, go, choose }) => {
+    await choose('opponent', 'nguoi');
+    await choose('time', '1+0');
+    await p.click('#start');
+    assert.equal(await p.textContent('#seatBottom time'), '1:00');
+    await go('e2e4');
+    await p.waitForFunction(() => /^0:5[0-8]$/.test(document.querySelector('#seatTop time').textContent), null, { timeout: 8000 });
+    await p.click('.bar [data-open=settings]');
+    const before = await p.textContent('#seatTop time');
+    await p.waitForTimeout(1500);
+    assert.equal(await p.textContent('#seatTop time'), before);
+    await p.click('#settings [data-back]');
+    await p.evaluate(() => { const now = performance.now.bind(performance); performance.now = () => now() + 60000; });
+    await p.waitForSelector('#result[open]');
+    assert.equal(await p.textContent('#resultTitle'), 'Hết giờ');
+    assert.equal(await p.textContent('#resultNote'), 'Phe Son thắng');
+  }));
+
+  test('settings take effect and are remembered', () => open({ start: 'nguoi' }, async ({ p, go, tap, moves, load, inSync, ready }) => {
+    await p.click('.bar [data-open=settings]');
+    for (const key of ['confirm', 'autoQueen', 'flip', 'targets']) await p.click(`[data-setting=${key}]`);
+    await p.check('input[name=set-theme][value=toi]', { force: true });
+    await p.check('input[name=set-board][value=cham]', { force: true });
+    await p.check('input[name=set-speed][value=tat]', { force: true });
+    await p.click('#settings [data-back]');
+    await tap('e2', 'e4');
+    assert.equal(await p.textContent('#confirmText'), 'Tốt e2 đến e4?');
+    assert.deepEqual(await moves(), []);
+    await p.click('#confirmNo');
+    assert.ok(!(await p.isVisible('#confirm')));
+    await tap('e2', 'e4');
+    await p.click('#confirmYes');
+    assert.deepEqual(await moves(), ['e4']);
+    assert.equal(await p.getAttribute('#seatBottom', 'data-color'), 'b'); // the board turned round
+    await load('7k/P7/8/8/8/8/8/K7 w - - 0 1');
+    await tap('a7', 'a8', 'a8');
+    assert.equal((await moves())[0], 'a8=Q+');
+    assert.ok(await inSync());
+    await p.reload();
+    await ready();
+    assert.equal(await p.getAttribute('html', 'data-theme'), 'toi');
+    assert.equal(await p.evaluate(() => game.settings.board), 'cham');
+    await p.click('#home [data-open=settings]');
+    await p.click('#resetSettings');
+    assert.equal(await p.getAttribute('html', 'data-theme'), 'sang');
   }));
 
   test('can be played by keyboard, with reduced motion', () => open({ reducedMotion: 'reduce' }, async ({ p, moves, idle }) => {
@@ -155,19 +269,98 @@ describe('game', { concurrency: 3 }, () => {
         const result = await p.evaluate(() => {
           const box = (el) => el.getBoundingClientRect();
           const limit = innerHeight - parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ad'));
-          const buttons = [...document.querySelectorAll('.panel button, .panel a')].filter((b) => b.offsetHeight);
+          const buttons = [...document.querySelectorAll('#app button')].filter((b) => b.offsetHeight);
           return {
             sideways: document.documentElement.scrollWidth > innerWidth,
             small: buttons.filter((b) => box(b).height < 43.9).map((b) => b.textContent),
             wide: buttons.filter((b) => box(b).right > innerWidth).map((b) => b.textContent),
-            underBanner: box(document.getElementById('stage')).bottom > limit + 1 || box(document.querySelector('.panel')).bottom > limit + 1,
+            underBanner: box(document.getElementById('stage')).bottom > limit + 1 || box(document.getElementById('app')).bottom > limit + 1,
+            hidden: buttons.filter((b) => !b.closest('.moves') && box(b).bottom > limit + 1).map((b) => b.textContent),
             board: box(document.getElementById('stage')).height >= 180,
           };
         });
-        assert.deepEqual(result, { sideways: false, small: [], wide: [], underBanner: false, board: true });
+        assert.deepEqual(result, { sideways: false, small: [], wide: [], hidden: [], underBanner: false, board: true });
       }
     }));
   }
+});
+
+describe('learning', { concurrency: 3 }, () => {
+  test('starts with the introduction, once', () => open({ start: null, store: { introSeen: null } }, async ({ p, go, ready }) => {
+    assert.match(await p.textContent('#coach'), /quân Tốt/);
+    await go('d2d4'); // not the one asked for
+    assert.match(await p.textContent('#verdict'), /thử lại/);
+    await p.waitForFunction(() => game.canPlay);
+    await go('e2e4');
+    await p.click('#learnNext');
+    const box = await p.locator('#board').boundingBox();
+    await p.mouse.move(box.x + 200, box.y + 200);
+    await p.mouse.down();
+    await p.mouse.move(box.x + 260, box.y + 200, { steps: 4 });
+    await p.mouse.up();
+    await p.click('#learnNext');
+    await p.click('#learnNext');
+    assert.ok(await p.isVisible('#home'));
+    await p.reload();
+    await ready();
+    assert.ok(await p.isVisible('#home'));
+  }));
+
+  test('every lesson can be finished', () => open({ start: null, store: { settings: { speed: 'tat' } } }, async ({ p, go, saved }) => {
+    const { PIECE_LESSONS, RULE_LESSONS } = await import('../www/lessons.js');
+    const lessons = [...PIECE_LESSONS, ...RULE_LESSONS];
+    await p.click('[data-open=learn]');
+    for (const [i, { id, steps }] of lessons.entries()) {
+      await p.click(`#lessonList .item >> nth=${i}`);
+      for (const step of steps) {
+        if (step.goals || step.want) {
+          await p.waitForFunction(() => game.canPlay);
+          for (const move of step.solution) await go(move);
+        }
+        await p.click('#learnNext', { timeout: 5000 }).catch((err) => { throw new Error(`${id}: ${step.text}`, { cause: err }); });
+      }
+      assert.ok((await saved('learned'))[id], id);
+    }
+    assert.ok(await p.isVisible('#learn'));
+  }));
+
+  test('puzzles are solved, retried and scored', () => open({ start: null }, async ({ p, go, saved, idle }) => {
+    const { PUZZLES } = await import('../www/puzzles.js');
+    const two = PUZZLES.findIndex((q) => q.moves === 2);
+    await p.click('[data-open=puzzles]');
+    await p.click(`#puzzleList button >> nth=${two}`);
+    const { line } = PUZZLES[two];
+    await go(line[0]);
+    await p.waitForFunction(() => game.chess.history().length === 2 && game.canPlay);
+    await go(line[2]);
+    assert.equal(await p.textContent('#verdict'), 'Chiếu hết!');
+    assert.equal((await saved('puzzles'))[two], 3);
+    await p.click('#leave');
+    await p.click('#puzzleList button >> nth=0');
+    const wrong = await p.evaluate((right) => {
+      const m = game.chess.moves({ verbose: true }).find((x) => x.from + x.to !== right.slice(0, 4) && !x.promotion);
+      return m.from + m.to;
+    }, PUZZLES[0].line[0]);
+    await go(wrong);
+    await p.waitForFunction(() => game.canPlay);
+    await p.click('#learnHint');
+    await go(PUZZLES[0].line[0]);
+    await idle();
+    assert.equal((await saved('puzzles'))[0], 2);
+  }));
+
+  test('leaving a lesson keeps the game in progress', () => open({}, async ({ p, go, idle, moves }) => {
+    await go('e2e4');
+    await idle();
+    const before = await moves();
+    await p.click('#leave');
+    await p.click('[data-open=learn]');
+    await p.click('#lessonList .item >> nth=0');
+    await p.click('#leave');
+    await p.click('#learn [data-back]');
+    await p.click('#resume');
+    assert.deepEqual(await moves(), before);
+  }));
 });
 
 // Stands in for the Android bridge, to check when ads are asked for and shown.
@@ -188,7 +381,7 @@ function fakeAndroid({ consent, startedAgo = 0 }) {
 
 describe('ads', { concurrency: 3 }, () => {
   // runs ads.js against a stand-in for the Capacitor module
-  const withAds = (setup, run) => open({}, async ({ p }) => {
+  const withAds = (setup, run) => open({ start: null }, async ({ p }) => {
     await p.evaluate(fakeAndroid, setup);
     await p.route('**/vendor/capacitor-core.js*', (route) => route.fulfill({
       contentType: 'text/javascript',

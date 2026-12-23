@@ -7,123 +7,7 @@
 <link rel="icon" href="icon.png">
 <title>Chơi cờ vua Đông Hồ</title>
 <link rel="stylesheet" href="vendor/fonts/fonts.css">
-<style>
-  :root {
-    --ground: #edb64b;
-    --ink: #3a1d10;
-    --son: #8f2415;
-    --paper: #fbf3dc;
-    --focus: #1c4a78;
-    /* one design pixel: the layout is drawn at 1920 x 1080 and scales with the window */
-    --u: clamp(0.72px, min(100vw / 1920, 100vh / 1080), 1.6px);
-    /* room taken by the ad banner, and by the phone's own bars and cut-outs */
-    --ad: 0px;
-    --top: env(safe-area-inset-top, 0px);
-    --bottom: calc(env(safe-area-inset-bottom, 0px) + var(--ad));
-    --left: env(safe-area-inset-left, 0px);
-    --right: env(safe-area-inset-right, 0px);
-    --display: Lalezar, 'Arial Black', sans-serif;
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; }
-  body {
-    position: relative; overflow: hidden;
-    font-family: 'Be Vietnam Pro', Arial, sans-serif;
-    color: var(--ink); background: var(--ground);
-    -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
-    overscroll-behavior: none;
-  }
-
-  #stage {
-    position: absolute; left: calc(440 * var(--u) + var(--left)); right: var(--right);
-    top: var(--top); bottom: var(--bottom);
-  }
-  #stage img, #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-  #stage img { object-fit: contain; }
-  #stage canvas { visibility: hidden; }
-  body.ready #stage canvas { visibility: visible; }
-  body.ready #stage img { display: none; }
-
-  .panel {
-    position: absolute; left: calc(48 * var(--u) + var(--left));
-    top: calc(44 * var(--u) + var(--top)); bottom: calc(44 * var(--u) + var(--bottom));
-    width: calc(392 * var(--u));
-    display: flex; flex-direction: column; gap: calc(26 * var(--u));
-  }
-  .status { min-height: calc(148 * var(--u)); display: flex; flex-direction: column; gap: calc(10 * var(--u)); }
-  h1 { margin: 0; font: 400 calc(60 * var(--u))/1 var(--display); color: var(--son); }
-  .status p { margin: 0; font-size: calc(23 * var(--u)); line-height: 1.4; font-weight: 600; }
-  h2 { margin: 0; font-size: calc(21 * var(--u)); line-height: 1.3; font-weight: 600; }
-  .group { display: flex; flex-direction: column; gap: calc(10 * var(--u)); }
-  .buttons { display: flex; flex-wrap: wrap; gap: calc(10 * var(--u)); }
-  [hidden] { display: none !important; }
-
-  button {
-    min-height: max(44px, calc(52 * var(--u))); padding: calc(6 * var(--u)) calc(18 * var(--u));
-    border: calc(3 * var(--u)) solid var(--son); border-radius: calc(6 * var(--u));
-    font: 400 calc(25 * var(--u))/1.2 var(--display);
-    background: var(--paper); color: var(--son); cursor: pointer;
-  }
-  button[aria-pressed=true] { background: var(--son); color: var(--paper); }
-  button:hover { border-color: var(--ink); }
-  button:disabled { opacity: 0.45; cursor: default; }
-  button:focus-visible, canvas:focus-visible, .moves:focus-visible { outline: 4px solid var(--focus); outline-offset: 3px; }
-  canvas:focus-visible { outline-offset: -6px; }
-
-  .links { display: flex; flex-wrap: wrap; gap: 0 calc(24 * var(--u)); font-size: calc(18 * var(--u)); font-weight: 600; }
-  .links a, .links button {
-    display: inline-flex; align-items: center; min-height: 44px; min-width: 0; padding: 0; border: 0; background: none;
-    font: inherit; color: var(--son); text-decoration: underline; cursor: pointer;
-  }
-  .links a:focus-visible { outline: 4px solid var(--focus); outline-offset: 3px; }
-
-  dialog {
-    width: min(420px, calc(100vw - 48px)); padding: 28px 24px 24px; text-align: center;
-    background: var(--paper); color: var(--ink); border: 4px solid var(--son); border-radius: 8px;
-  }
-  dialog::backdrop { background: rgb(58 29 16 / 0.45); }
-  dialog h2 { font: 400 44px/1.1 var(--display); color: var(--son); }
-  dialog p { margin: 8px 0 22px; font-size: 18px; line-height: 1.4; font-weight: 600; }
-  dialog .buttons { justify-content: center; gap: 12px; }
-  dialog button { min-height: 48px; padding: 6px 20px; border-width: 3px; border-radius: 6px; font-size: 22px; }
-  dialog button.primary { background: var(--son); color: var(--paper); }
-
-  .history { flex: 1; min-height: calc(130 * var(--u)); }
-  /* the panel is drawn for a tall window; let it scroll when a banner or a prompt takes the room */
-  @media (max-height: 1000px) { .panel { overflow-y: auto; } .panel > * { flex-shrink: 0; } }
-  .moves {
-    flex: 1; min-height: 0; overflow-y: auto; padding: calc(8 * var(--u)) calc(18 * var(--u));
-    background: var(--paper); border: calc(3 * var(--u)) solid var(--son); border-radius: calc(6 * var(--u));
-    font-size: calc(22 * var(--u)); line-height: 1.7; font-weight: 500;
-  }
-  .moves div { display: grid; grid-template-columns: calc(52 * var(--u)) 1fr 1fr; font-variant-numeric: tabular-nums; }
-
-  /* phones and upright tablets: the board on top, the panel scrolls below it */
-  @media (max-width: 760px), (max-aspect-ratio: 1/1) {
-    :root { --u: 0.76px; }
-    body { display: flex; flex-direction: column; }
-    #stage { position: relative; inset: auto; margin: var(--top) var(--right) 0 var(--left); flex: none; height: min(86vw, 52vh); }
-    .panel {
-      position: static; flex: 1; min-height: 0; width: auto; overflow-y: auto;
-      padding: 8px calc(16px + var(--right)) 12px calc(16px + var(--left)); margin-bottom: var(--bottom); gap: 16px;
-    }
-    .panel > * { flex: none; }
-    .status { min-height: 76px; }
-    .actions { order: -1; }
-    .status { order: -2; }
-    #promotion { order: -3; }
-    .moves { min-height: 120px; max-height: 220px; }
-  }
-  /* phones held sideways: too short for the whole panel, so let it scroll */
-  @media (max-height: 740px) and (min-aspect-ratio: 1/1) {
-    .panel { overflow-y: auto; top: var(--top); bottom: var(--bottom); left: var(--left); width: calc(440 * var(--u)); padding: 16px 12px 16px calc(48 * var(--u)); }
-    .panel > * { flex: none; }
-    .status { order: -3; min-height: 0; }
-    #promotion { order: -2; }
-    .actions { order: -1; } /* in reach without scrolling */
-    .moves { min-height: 120px; max-height: 220px; }
-  }
-</style>
+<link rel="stylesheet" href="style.css">
 <script type="importmap" data-cfasync="false">
 {
   "imports": {
@@ -133,208 +17,208 @@
 }
 </script>
 </head>
-<body>
-<div id="stage">
-  <img src="ban-co.webp" alt="Bàn cờ Đông Hồ đã xếp đủ quân">
-  <canvas id="board" tabindex="0" role="application" aria-label="Bàn cờ 3D. Bấm quân rồi bấm ô, hoặc dùng phím mũi tên và Enter"></canvas>
+<body data-mode="play">
+
+<!-- icons -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M3 7h9M18 7h3M3 17h3M12 17h9"/><circle cx="15" cy="7" r="3"/><circle cx="9" cy="17" r="3"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 5L4 10l5 5"/><path d="M4 10h10a5 5 0 0 1 0 10h-3"/></symbol>
+  <symbol id="i-hint" viewBox="0 0 24 24"><path d="M9 17c0-2-3-3.5-3-7.500a6 6 0 0 1 12 0c0 4-3 5.5-3 7.500z"/><path d="M10 21h4"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-6.5 10-6.500S22 12 22 12s-3.5 6.5-10 6.500S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+  <symbol id="i-draw" viewBox="0 0 24 24"><path d="M5 9h14M5 15h14"/></symbol>
+  <symbol id="i-flag" viewBox="0 0 24 24"><path d="M6 21V4h12l-3 4 3 4H6"/></symbol>
+  <symbol id="i-learn" viewBox="0 0 24 24"><path d="M12 6c-2-1.7-5-2-8-2v14c3 0 6 .3 8 2 2-1.7 5-2 8-2V4c-3 0-6 .3-8 2zM12 6v14"/></symbol>
+  <symbol id="i-puzzle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12h.01"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></symbol>
+  <symbol id="i-first" viewBox="0 0 24 24"><path d="M6 5v14M18 5l-7 7 7 7"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+  <symbol id="i-last" viewBox="0 0 24 24"><path d="M18 5v14M6 5l7 7-7 7"/></symbol>
+  <symbol id="p-p" viewBox="0 0 20 22"><circle cx="10" cy="6" r="4"/><path d="M7.5 9.500h5c0 4 2.5 5 3.5 8.500H4c1-3.5 3.5-4.5 3.5-8.500zM3 19h14v3H3z"/></symbol>
+  <symbol id="p-n" viewBox="0 0 20 22"><path d="M5 18c0-5 4-6 4-9l-4 2.500L3 9l5-6V1l3 1.500c5 1 6.5 6 6 15.500zM3 19h15v3H3z"/></symbol>
+  <symbol id="p-b" viewBox="0 0 20 22"><circle cx="10" cy="2.2" r="1.8"/><path d="M10 4c3.5 2.5 5 5 5 7.5 0 3-1.5 4-1.5 6.500h-7C6.5 15.5 5 14.5 5 11.5 5 9 6.5 6.5 10 4zM3 19h14v3H3z"/></symbol>
+  <symbol id="p-r" viewBox="0 0 20 22"><path d="M4 2h3v2.500h1.700V2h2.600v2.500H13V2h3v6l-2 1.500V18H6V9.500L4 8zM3 19h14v3H3z"/></symbol>
+  <symbol id="p-q" viewBox="0 0 20 22"><path d="M1.5 5l4 5L7 2.5 10 9l3-6.500L14.5 10l4-5L16 18H4zM3 19h14v3H3z"/></symbol>
+  <symbol id="p-k" viewBox="0 0 20 22"><path d="M9 0h2v2h2v2h-2v2.500c1-1 2.5-1.5 4-1.5 4.5 0 5 5.5 1.5 9L15.5 18h-11L3.5 14C0 10.5.5 5 5 5c1.5 0 3 .5 4 1.500V4H7V2h2zM3 19h14v3H3z"/></symbol>
+</svg>
+
+<div id="app">
+  <header class="bar">
+    <button type="button" class="icon-button" id="leave" aria-label="Về màn hình chính"><svg aria-hidden="true"><use href="#i-home"/></svg></button>
+    <h1 id="heading"></h1>
+    <button type="button" class="icon-button" data-open="settings" aria-label="Cài đặt"><svg aria-hidden="true"><use href="#i-gear"/></svg></button>
+  </header>
+
+  <div class="seat" id="seatTop"></div>
+
+  <div id="stage">
+    <img src="ban-co.webp" alt="Bàn cờ vua Đông Hồ với quân Son và quân Chàm đã xếp sẵn">
+    <canvas id="board" tabindex="0" aria-label="Bàn cờ. Dùng phím mũi tên để di chuyển ô, Enter để chọn quân và đi."></canvas>
+    <div class="ask" id="promotion" role="group" aria-label="Phong cấp thành" hidden>
+      <button type="button" class="plain-button" data-promote="q">Hậu</button>
+      <button type="button" class="plain-button" data-promote="r">Xe</button>
+      <button type="button" class="plain-button" data-promote="b">Tượng</button>
+      <button type="button" class="plain-button" data-promote="n">Mã</button>
+    </div>
+    <div class="ask" id="confirm" role="group" aria-labelledby="confirmText" hidden>
+      <p id="confirmText"></p>
+      <button type="button" class="solid-button" id="confirmYes">Đi</button>
+      <button type="button" class="plain-button" id="confirmNo">Hủy</button>
+    </div>
+  </div>
+
+  <div class="seat" id="seatBottom"></div>
+
+  <main class="side">
+    <section id="playSide" aria-label="Ván đấu">
+      <div class="status" role="status" aria-live="polite">
+        <h2 id="title">Cờ vua</h2>
+        <p id="note">Đang xếp quân</p>
+      </div>
+      <div class="moves" id="moves" role="group" aria-label="Các nước đã đi"></div>
+      <div class="actions">
+        <button type="button" id="undo"><svg aria-hidden="true"><use href="#i-undo"/></svg>Lùi nước</button>
+        <button type="button" id="hint"><svg aria-hidden="true"><use href="#i-hint"/></svg>Gợi ý</button>
+        <button type="button" id="view"><svg aria-hidden="true"><use href="#i-eye"/></svg>Góc nhìn</button>
+        <button type="button" id="draw"><svg aria-hidden="true"><use href="#i-draw"/></svg>Xin hòa</button>
+        <button type="button" id="resign"><svg aria-hidden="true"><use href="#i-flag"/></svg>Đầu hàng</button>
+      </div>
+    </section>
+
+    <section id="learnSide" aria-label="Bài học" hidden>
+      <div class="steps" id="steps" aria-hidden="true"></div>
+      <p class="coach" id="coach" aria-live="polite"></p>
+      <p class="verdict" id="verdict" role="status"></p>
+      <div class="row">
+        <button type="button" class="plain-button" id="learnSkip">Bỏ qua</button>
+        <button type="button" class="plain-button" id="learnHint">Gợi ý</button>
+        <button type="button" class="plain-button" id="learnRetry">Làm lại</button>
+        <button type="button" class="solid-button" id="learnNext">Tiếp</button>
+      </div>
+    </section>
+
+    <section id="reviewSide" aria-label="Xem lại ván" hidden>
+      <div class="balance" id="balance" role="img"><i></i></div>
+      <p class="verdict" id="reviewNote" role="status"></p>
+      <div class="counts" id="counts" hidden></div>
+      <div class="moves" id="reviewMoves" role="group" aria-label="Các nước trong ván"></div>
+      <div class="walk">
+        <button type="button" data-go="first" aria-label="Về đầu ván"><svg aria-hidden="true"><use href="#i-first"/></svg></button>
+        <button type="button" data-go="back" aria-label="Nước trước"><svg aria-hidden="true"><use href="#i-back"/></svg></button>
+        <button type="button" data-go="next" aria-label="Nước sau"><svg aria-hidden="true"><use href="#i-next"/></svg></button>
+        <button type="button" data-go="last" aria-label="Tới cuối ván"><svg aria-hidden="true"><use href="#i-last"/></svg></button>
+      </div>
+      <div class="row">
+        <button type="button" class="solid-button" id="analyse">Phân tích ván</button>
+        <button type="button" class="plain-button" id="copyPgn">Sao chép PGN</button>
+      </div>
+    </section>
+  </main>
 </div>
 
-<main class="panel">
-  <div class="status" role="status" aria-live="polite">
-    <h1 id="title">Cờ vua</h1>
-    <p id="note">Đang xếp quân</p>
+<section class="screen" id="home" aria-label="Màn hình chính" hidden>
+  <div class="home">
+    <div class="banner">
+      <h1>Cờ vua<br>Đông Hồ</h1>
+      <img class="cover" src="ban-co.webp" alt="">
+    </div>
+    <div class="form">
+      <button type="button" class="resume" id="resume" hidden><svg aria-hidden="true"><use href="#i-next"/></svg><span>Chơi tiếp<small id="resumeNote"></small></span></button>
+      <form class="card" id="setup">
+        <fieldset class="field"><legend>Đối thủ</legend>
+          <div class="segments">
+            <label><input type="radio" name="opponent" value="may"><span>Máy</span></label>
+            <label><input type="radio" name="opponent" value="nguoi"><span>Hai người, một máy</span></label>
+          </div>
+        </fieldset>
+        <fieldset class="field" id="levelField"><legend>Độ khó</legend>
+          <div class="segments">
+            <label><input type="radio" name="level" value="de"><span>Dễ</span></label>
+            <label><input type="radio" name="level" value="vua"><span>Vừa</span></label>
+            <label><input type="radio" name="level" value="kho"><span>Khó</span></label>
+            <label><input type="radio" name="level" value="ratkho"><span>Rất khó</span></label>
+          </div>
+        </fieldset>
+        <fieldset class="field" id="colorField"><legend>Bạn cầm quân</legend>
+          <div class="segments">
+            <label><input type="radio" name="color" value="w"><span>Son</span></label>
+            <label><input type="radio" name="color" value="b"><span>Chàm</span></label>
+            <label><input type="radio" name="color" value="random"><span>Ngẫu nhiên</span></label>
+          </div>
+        </fieldset>
+        <fieldset class="field"><legend>Phút mỗi bên (+ giây cộng mỗi nước)</legend>
+          <div class="segments times">
+            <label><input type="radio" name="time" value="0+0"><span>Không tính</span></label>
+            <label><input type="radio" name="time" value="1+0"><span>1 phút</span></label>
+            <label><input type="radio" name="time" value="3+2"><span>3 + 2</span></label>
+            <label><input type="radio" name="time" value="5+0"><span>5 phút</span></label>
+            <label><input type="radio" name="time" value="10+0"><span>10 phút</span></label>
+            <label><input type="radio" name="time" value="15+10"><span>15 + 10</span></label>
+          </div>
+        </fieldset>
+        <button type="submit" class="solid-button play" id="start">Chơi</button>
+      </form>
+    </div>
+    <nav aria-label="Các phần khác">
+      <div class="tiles">
+        <button type="button" data-open="learn"><svg aria-hidden="true"><use href="#i-learn"/></svg>Học chơi</button>
+        <button type="button" data-open="puzzles"><svg aria-hidden="true"><use href="#i-puzzle"/></svg>Câu đố</button>
+        <button type="button" data-open="history"><svg aria-hidden="true"><use href="#i-list"/></svg>Ván đã chơi</button>
+        <button type="button" data-open="settings"><svg aria-hidden="true"><use href="#i-gear"/></svg>Cài đặt</button>
+      </div>
+    </nav>
   </div>
+</section>
 
-  <div class="group" id="promotion" role="group" aria-labelledby="promotionLabel" hidden>
-    <h2 id="promotionLabel">Phong cấp thành</h2>
-    <div class="buttons">
-      <button type="button" data-promote="q">Hậu</button>
-      <button type="button" data-promote="r">Xe</button>
-      <button type="button" data-promote="b">Tượng</button>
-      <button type="button" data-promote="n">Mã</button>
+<section class="screen" id="settings" aria-labelledby="settingsTitle" hidden>
+  <header><button type="button" class="icon-button" data-back aria-label="Quay lại"><svg aria-hidden="true"><use href="#i-back"/></svg></button><h1 id="settingsTitle">Cài đặt</h1></header>
+  <div class="column">
+    <div id="settingsList" style="display: contents"></div>
+    <div class="links">
+      <button type="button" id="resetSettings">Đặt lại mặc định</button>
+      <a href="quyen-rieng-tu.html">Quyền riêng tư</a>
+      <button type="button" id="adOptions" hidden>Tùy chọn quảng cáo</button>
     </div>
   </div>
+</section>
 
-  <div class="group" role="group" aria-labelledby="playerLabel">
-    <h2 id="playerLabel">Người chơi</h2>
-    <div class="buttons">
-      <button type="button" data-player="w" aria-pressed="true">Cầm Son</button>
-      <button type="button" data-player="b" aria-pressed="false">Cầm Chàm</button>
-      <button type="button" data-player="" aria-pressed="false">Hai người</button>
-    </div>
-  </div>
+<section class="screen" id="learn" aria-labelledby="learnTitle" hidden>
+  <header><button type="button" class="icon-button" data-back aria-label="Quay lại"><svg aria-hidden="true"><use href="#i-back"/></svg></button><h1 id="learnTitle">Học chơi</h1></header>
+  <div class="column" id="lessonList"></div>
+</section>
 
-  <div class="group" id="levels" role="group" aria-labelledby="levelLabel">
-    <h2 id="levelLabel">Độ khó</h2>
-    <div class="buttons">
-      <button type="button" data-level="de" aria-pressed="false">Dễ</button>
-      <button type="button" data-level="vua" aria-pressed="true">Vừa</button>
-      <button type="button" data-level="kho" aria-pressed="false">Khó</button>
-      <button type="button" data-level="ratkho" aria-pressed="false">Rất khó</button>
-    </div>
-  </div>
+<section class="screen" id="puzzles" aria-labelledby="puzzlesTitle" hidden>
+  <header><button type="button" class="icon-button" data-back aria-label="Quay lại"><svg aria-hidden="true"><use href="#i-back"/></svg></button><h1 id="puzzlesTitle">Câu đố</h1></header>
+  <div class="column" id="puzzleList"></div>
+</section>
 
-  <div class="group" role="group" aria-labelledby="viewLabel">
-    <h2 id="viewLabel">Góc nhìn</h2>
-    <div class="buttons">
-      <button type="button" data-view="son" aria-pressed="true">Phía Son</button>
-      <button type="button" data-view="cham" aria-pressed="false">Phía Chàm</button>
-      <button type="button" data-view="tren" aria-pressed="false">Từ trên</button>
-    </div>
-  </div>
-
-  <div class="buttons actions">
-    <button type="button" id="undo" disabled>Lùi nước</button>
-    <button type="button" id="hint" disabled>Gợi ý</button>
-    <button type="button" id="newGame">Ván mới</button>
-  </div>
-
-  <div class="group history">
-    <h2 id="movesLabel">Nước đi, mới nhất ở trên</h2>
-    <div class="moves" id="moves" tabindex="0" role="region" aria-labelledby="movesLabel"></div>
-  </div>
-
-  <div class="links">
-    <button type="button" id="sound" aria-pressed="true">Âm thanh: bật</button>
-    <a href="quyen-rieng-tu.html">Quyền riêng tư</a>
-    <button type="button" id="adOptions" hidden>Tùy chọn quảng cáo</button>
-  </div>
-</main>
+<section class="screen" id="history" aria-labelledby="historyTitle" hidden>
+  <header><button type="button" class="icon-button" data-back aria-label="Quay lại"><svg aria-hidden="true"><use href="#i-back"/></svg></button><h1 id="historyTitle">Ván đã chơi</h1></header>
+  <div class="column" id="historyList"></div>
+</section>
 
 <dialog id="result" aria-labelledby="resultTitle" aria-describedby="resultNote">
   <h2 id="resultTitle"></h2>
   <p id="resultNote"></p>
-  <div class="buttons">
-    <button type="button" class="primary" id="again">Ván mới</button>
-    <button type="button" id="review">Xem bàn cờ</button>
+  <div class="stack">
+    <button type="button" class="solid-button" id="rematch"></button>
+    <button type="button" class="plain-button" id="toReview">Xem lại ván</button>
+    <button type="button" class="plain-button" id="toHome">Về màn hình chính</button>
   </div>
 </dialog>
 
-<script type="module" data-cfasync="false">
-import { Capacitor, registerPlugin } from './vendor/capacitor-core.js';
-import { Ads } from './ads.js';
-import { Sound } from './sound.js';
+<dialog id="question" aria-labelledby="questionTitle" aria-describedby="questionNote">
+  <h2 id="questionTitle"></h2>
+  <p id="questionNote"></p>
+  <div class="stack">
+    <button type="button" class="solid-button" id="questionYes"></button>
+    <button type="button" class="plain-button" id="questionNo"></button>
+  </div>
+</dialog>
 
-const $ = (id) => document.getElementById(id);
-let game = null;
-let state = { ready: false, rows: [], over: false };
+<p id="toast" role="status" hidden></p>
 
-// --- what is remembered between visits ---
-const store = {
-  read(key) { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } },
-  write(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage is full or off */ } },
-};
-
-// --- what the game reports ---
-function setText(el, text) {
-  if (el.textContent !== text) el.textContent = text; // leave unchanged text alone, so it is not read out again
-}
-function press(name, value) {
-  for (const b of document.querySelectorAll(`[data-${name}]`)) b.setAttribute('aria-pressed', b.dataset[name] === value);
-}
-function askNewGame(asking) {
-  $('newGame').dataset.asking = asking ? '1' : '';
-  setText($('newGame'), asking ? 'Bỏ ván này?' : 'Ván mới');
-}
-function show(next) {
-  const justEnded = next.over && state.ready && !state.over;
-  state = next;
-  document.body.classList.toggle('ready', state.ready);
-  setText($('title'), state.title);
-  setText($('note'), state.note);
-  $('promotion').hidden = !state.promoting;
-  $('undo').disabled = !state.canUndo;
-  $('hint').disabled = !state.canHint;
-  $('levels').hidden = !state.player;
-  press('player', state.player || '');
-  press('level', state.level);
-  askNewGame(false);
-  $('moves').replaceChildren(...state.rows.map(([n, first, second]) => {
-    const row = document.createElement('div');
-    for (const text of [n + '.', first, second]) row.append(Object.assign(document.createElement('span'), { textContent: text }));
-    return row;
-  }));
-  if (state.ready) store.write('game', game.save());
-  if (justEnded) {
-    setText($('resultTitle'), state.title);
-    setText($('resultNote'), state.note);
-    setTimeout(() => state.over && !$('result').open && $('result').showModal(), 900); // let the last move be seen
-  }
-}
-
-// --- sound and ads ---
-const sound = new Sound(store.read('sound') ?? true);
-const ads = new Ads({
-  onBannerHeight: (height) => document.documentElement.style.setProperty('--ad', height + 'px'),
-  onPrivacyOptions: (needed) => { $('adOptions').hidden = !needed; },
-});
-function showSound() {
-  $('sound').setAttribute('aria-pressed', sound.on);
-  setText($('sound'), sound.on ? 'Âm thanh: bật' : 'Âm thanh: tắt');
-  ads.setMuted(!sound.on);
-}
-$('sound').addEventListener('click', () => {
-  sound.on = !sound.on;
-  store.write('sound', sound.on);
-  showSound();
-  sound.play('move');
-});
-$('adOptions').addEventListener('click', () => ads.showPrivacyOptions());
-
-// --- controls ---
-const onClick = (name, run) => {
-  for (const b of document.querySelectorAll(`[data-${name}]`)) b.addEventListener('click', () => state.ready && run(b.dataset[name]));
-};
-onClick('promote', (type) => game.promote(type));
-onClick('player', (color) => {
-  if (color) press('view', color === 'w' ? 'son' : 'cham');
-  game.setPlayer(color || null);
-});
-onClick('level', (level) => game.setLevel(level));
-onClick('view', (name) => { press('view', name); game.setView(name); });
-$('undo').addEventListener('click', () => state.ready && game.undo());
-$('hint').addEventListener('click', () => state.ready && game.suggest());
-
-async function newGame() {
-  if ($('result').open) $('result').close();
-  if (state.over) await ads.betweenGames(); // only after a finished game, never in the middle of one
-  game.newGame();
-}
-$('newGame').addEventListener('click', () => {
-  if (!state.ready) return;
-  // a game in progress needs a second click to confirm
-  if (state.rows.length && !state.over && !$('newGame').dataset.asking) askNewGame(true);
-  else newGame();
-});
-$('again').addEventListener('click', newGame);
-$('review').addEventListener('click', () => $('result').close());
-
-// --- Android ---
-if (Capacitor.isNativePlatform()) {
-  const App = registerPlugin('App');
-  App.addListener('backButton', () => {
-    if ($('result').open) $('result').close();
-    else App.minimizeApp(); // the game is saved, so leaving is always safe
-  });
-}
-
-showSound();
-try {
-  const { ChessGame } = await import('./game.js');
-  const saved = store.read('game');
-  if (saved?.player === 'b') press('view', 'cham');
-  game = new ChessGame($('board'), {
-    saved,
-    onChange: show,
-    onDrag: () => press('view', null),
-    onSound: (name) => sound.play(name),
-  });
-  window.game = game; // handy for the console and for scripts on the same page
-} catch (err) {
-  console.error(err);
-  setText($('note'), 'Máy này không mở được 3D nên chưa chơi được. Đang hiện ảnh tĩnh.');
-}
-ads.start();
-</script>
+<script type="module" data-cfasync="false" src="main.js"></script>
 </body>
 </html>

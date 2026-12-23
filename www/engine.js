@@ -133,7 +133,8 @@ function search(chess, depth, alpha, beta, ply, clock) {
  * @param {number} options.ms                    thinking time
  * @param {number} options.maxDepth              how many plies to look ahead at most
  * @param {number} options.noise                 random error per move, in centipawns
- * @returns {Promise<{from: string, to: string, promotion?: string} | null>} null when there is no move
+ * @returns {Promise<{from: string, to: string, promotion?: string, score: number} | null>} score is in
+ *   centipawns for the side to move; null when there is no move
  */
 export async function findBestMove(fen, { seen = {}, ms = 1200, maxDepth = 12, noise = 4 } = {}) {
   const chess = new Chess(fen);
@@ -171,5 +172,5 @@ export async function findBestMove(fen, { seen = {}, ms = 1200, maxDepth = 12, n
     best = ranked[0];
     if (best.score > MATE - 1000) break;
   }
-  return { from: squareName(best.move.from), to: squareName(best.move.to), promotion: best.move.promotion };
+  return { from: squareName(best.move.from), to: squareName(best.move.to), promotion: best.move.promotion, score: best.score };
 }
