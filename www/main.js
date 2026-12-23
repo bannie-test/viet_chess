@@ -6,6 +6,7 @@ import { Clock, canMate, formatTime } from './clock.js';
 import { INTRO, PIECE_LESSONS, RULE_LESSONS } from './lessons.js';
 import { PUZZLES } from './puzzles.js';
 import { GRADES, analyse, toPgn } from './review.js';
+import { createRoom, joinRoom } from './online.js';
 import { DEFAULTS, loadSettings, renderSettings, store } from './settings.js';
 import { Sound } from './sound.js';
 import { Trainer } from './trainer.js';
@@ -67,7 +68,7 @@ $('questionYes').addEventListener('click', () => $('question').close('yes'));
 $('questionNo').addEventListener('click', () => $('question').close());
 
 // ----------------------------------------------------------------- screens ---
-const SCREENS = ['home', 'settings', 'learn', 'puzzles', 'history'];
+const SCREENS = ['home', 'room', 'settings', 'learn', 'puzzles', 'history'];
 let trail = []; // open screens, the visible one last; empty when the board is showing
 
 function showTrail() {
@@ -77,7 +78,7 @@ function showTrail() {
   runClock();
 }
 function open(id) {
-  ({ home: renderHome, settings: showSettings, learn: renderLessons, puzzles: renderPuzzles, history: renderHistory })[id]();
+  ({ home: renderHome, room: renderRoom, settings: showSettings, learn: renderLessons, puzzles: renderPuzzles, history: renderHistory })[id]();
   if (id === 'home') trail = [];
   trail = trail.filter((screen) => screen !== id).concat(id);
   $(id).scrollTop = 0;
@@ -109,6 +110,7 @@ function leaveBoard() {
   const lesson = trainer?.lesson;
   trainer?.close();
   stopAnalysis();
+  if (state.remote && state.result) leaveRoom(); // a game still going on can be returned to
   open('home');
   if (mode === 'view') open('history');
   else if (puzzle) open('puzzles');
@@ -182,18 +184,19 @@ function onChange(next) {
 }
 
 function renderPlay() {
-  setText($('heading'), '');
+  setText($('heading'), roomHeading());
   setText($('title'), state.title);
   setText($('note'), state.note);
   $('undo').disabled = !state.canUndo;
   $('hint').disabled = !state.canHint;
-  $('draw').disabled = $('resign').disabled = !state.ready || !!state.result || !state.moves.length;
+  $('draw').disabled = $('resign').disabled = !state.ready || !!state.result || (!state.moves.length && !state.remote);
   renderMoves($('moves'), state.moves, state.moves.length);
+  renderOffer();
   runClock();
   if (!state.ready || !playing) return;
   if (!state.result) {
     recorded = false;
-    saveGame();
+    if (!state.remote) saveGame();
   } else if (!recorded) {
     recorded = true;
     record();
@@ -223,8 +226,8 @@ function renderSeats() {
     seat.hidden = !shown || !state.ready;
     if (seat.hidden) continue;
     seat.dataset.color = color;
-    const { player, level } = state.mode === 'view' ? reviewed : state;
-    const name = !player ? `Phe ${TEAM_NAME[color]}` : player === color ? 'Bạn' : `Máy (${LEVEL_NAME[level]})`;
+    const { player, level, online } = state.mode === 'view' ? reviewed : { ...state, online: state.remote };
+    const name = !player ? `Phe ${TEAM_NAME[color]}` : player === color ? 'Bạn' : online ? 'Đối thủ' : `Máy (${LEVEL_NAME[level]})`;
     const worth = (list) => list.reduce((sum, type) => sum + PIECE_VALUE[type], 0);
     const lead = worth(state.taken[color]) - worth(state.taken[color === 'w' ? 'b' : 'w']);
     const taken = make('div', { className: 'taken' });
@@ -258,7 +261,14 @@ function renderClocks() {
 }
 
 // The clock runs from the first move, and only while the game is really on screen.
+// Online it is the server's clock, which waits for nobody; see showTime().
 function runClock() {
+  if (state.remote) {
+    if (state.result) clock.stop();
+    clearInterval(ticking);
+    if (clock.side && state.mode === 'play' && !trail.length) ticking = setInterval(tick, 100);
+    return;
+  }
   const running = clock.limited && state.ready && state.mode === 'play' && !state.result &&
     state.moves.length > 0 && !trail.length && !document.hidden && !game.result;
   if (running) clock.start(game.chess.turn());
@@ -276,6 +286,10 @@ function tick() {
   }
   const { expired } = clock;
   if (!expired) return;
+  if (state.remote) {
+    if (performance.now() - timeAsked > 1000) { timeAsked = performance.now(); match?.refresh(); }
+    return;
+  }
   const winner = expired === 'w' ? 'b' : 'w';
   game.finish(canMate(game.chess, winner)
     ? { title: 'Hết giờ', note: `Phe ${TEAM_NAME[winner]} thắng`, winner }
@@ -284,7 +298,8 @@ function tick() {
 
 document.addEventListener('visibilitychange', () => {
   runClock();
-  if (document.hidden && state.mode === 'play' && state.ready && !state.result) saveGame();
+  if (!document.hidden) match?.refresh();
+  if (document.hidden && !state.remote && state.mode === 'play' && state.ready && !state.result) saveGame();
 });
 
 // --------------------------------------------------- the game in progress ---
@@ -298,12 +313,16 @@ function saveGame() {
 
 function record() {
   const { title, note, winner } = game.result;
+  const { remote } = state;
+  const again = remote && store.read('room')?.recorded === match?.shown; // opened again after it ended
   const entry = {
     ...game.save(), ended: undefined, title, note, winner, date: Date.now(),
-    time: [clock.minutes, clock.increment],
+    time: [clock.minutes, clock.increment], online: remote || undefined,
   };
-  store.remove('game');
-  store.write('history', [entry, ...pastGames()].slice(0, HISTORY_SIZE));
+  if (remote) store.write('room', { ...match.seat, recorded: match.shown });
+  else store.remove('game');
+  if ((!remote || entry.moves.length > 1) && !again) store.write('history', [entry, ...pastGames()].slice(0, HISTORY_SIZE));
+  $('toReview').hidden = remote && entry.moves.length < 2;
   setText($('resultTitle'), title);
   setText($('resultNote'), note);
   $('rematch').textContent = entry.player ? 'Đấu lại, đổi bên' : 'Đấu lại';
@@ -342,6 +361,11 @@ $('confirmYes').addEventListener('click', () => game.confirm(true));
 $('confirmNo').addEventListener('click', () => game.confirm(false));
 
 $('resign').addEventListener('click', async () => {
+  if (state.remote) {
+    const lost = state.moves.length > 1;
+    if (await ask(lost ? 'Đầu hàng?' : 'Hủy ván?', lost ? 'Đối thủ sẽ thắng ván này.' : 'Hai bên chưa cùng đi nên không tính thắng thua.', lost ? 'Đầu hàng' : 'Hủy ván', 'Chơi tiếp')) match?.act('resign');
+    return;
+  }
   const side = state.player || state.turn;
   const winner = side === 'w' ? 'b' : 'w';
   if (!await ask('Đầu hàng?', `Phe ${TEAM_NAME[winner]} sẽ thắng ván này.`, 'Đầu hàng', 'Chơi tiếp')) return;
@@ -349,6 +373,13 @@ $('resign').addEventListener('click', async () => {
 });
 
 $('draw').addEventListener('click', async () => {
+  if (state.remote) {
+    if (state.moves.length - drawAsked < 10) { toast('Bạn vừa xin hòa. Hãy đi thêm vài nước rồi xin lại.'); return; }
+    if (!await ask('Xin hòa?', 'Đối thủ sẽ được hỏi có đồng ý không.', 'Xin hòa', 'Chơi tiếp') || !match) return;
+    drawAsked = state.moves.length;
+    match.act('draw');
+    return;
+  }
   const agreed = { title: 'Hòa cờ', note: 'Hai bên đồng ý hòa', winner: null };
   if (!state.player) {
     if (await ask('Hòa ván này?', 'Cần cả hai người cùng đồng ý.', 'Đồng ý hòa', 'Chơi tiếp')) game.finish(agreed);
@@ -368,6 +399,11 @@ $('result').addEventListener('close', () => {
   const choice = $('result').returnValue;
   $('result').returnValue = '';
   const { player, level } = state;
+  if (state.remote && choice === 'rematch') {
+    match?.act('rematch');
+    return;
+  }
+  if (state.remote && choice) leaveRoom();
   if (choice === 'rematch') {
     startGame({ player: player && (player === 'w' ? 'b' : 'w'), level, minutes: clock.minutes, increment: clock.increment });
   } else if (choice === 'review') {
@@ -380,6 +416,188 @@ $('rematch').addEventListener('click', () => $('result').close('rematch'));
 $('toReview').addEventListener('click', () => $('result').close('review'));
 $('toHome').addEventListener('click', () => $('result').close('home'));
 
+// ------------------------------------------------------------ online rooms ---
+let match = null; // the room this player is in
+let Match = null; // the class; it needs the game, which is loaded later
+let timeAsked = 0;
+
+function enterRoom(seat) {
+  store.write('room', { ...seat, recorded: store.read('room')?.recorded });
+  match = new Match(game, seat, {
+    onStart: (view) => {
+      trainer.close();
+      stopAnalysis();
+      clock = new Clock(view);
+      warned = false;
+      drawAsked = -Infinity;
+      playing = true;
+      recorded = false;
+      if ($('result').open) $('result').close();
+    },
+    onView: showRoom,
+    onGone: () => {
+      const inUse = match?.onBoard || trail.at(-1) === 'room';
+      match = null;
+      store.remove('room');
+      if (inUse) { toast('Phòng này không còn nữa'); open('home'); } else if (trail.at(-1) === 'home') renderHome();
+    },
+    onConnection: (connected) => {
+      if (match?.onBoard) setText($('heading'), roomHeading());
+      setText($('roomStatus'), connected ? 'Đang chờ bạn vào phòng. Ván sẽ tự mở.' : 'Mất kết nối, đang thử lại');
+    },
+  });
+}
+
+function roomHeading() {
+  if (!state.remote || !match?.view) return '';
+  return match.room.connected ? `Phòng ${match.view.code}` : 'Đang kết nối lại';
+}
+
+let roomStatus = null; // the room's status last time
+function showRoom(view) {
+  const before = roomStatus;
+  roomStatus = view.status;
+  if (view.status === 'waiting') {
+    if (!before && trail.at(-1) === 'home') renderHome();
+    return;
+  }
+  if (!match.onBoard) {
+    if (before === 'waiting') { // the friend has come
+      play('move');
+      document.querySelector('dialog[open]')?.close();
+      openMatch();
+    } else {
+      if (view.closed) leaveRoom();
+      if (trail.at(-1) === 'home') renderHome();
+    }
+    return;
+  }
+  showTime(view);
+  renderOffer();
+}
+
+// Sets the clock by the server's, unless it has not got this player's move yet.
+function showTime(view) {
+  if (!clock.limited || view.moves.length < state.moves.length) return;
+  clock.stop();
+  clock.left = { ...view.left };
+  if (view.running) clock.start(view.running);
+  renderClocks();
+  runClock();
+}
+
+function openMatch() {
+  match.show();
+  showBoard();
+  showTime(match.view);
+  renderOffer();
+}
+
+// Leaves for good. A game still going on is lost.
+function leaveRoom() {
+  match?.leave();
+  match = null;
+  roomStatus = null;
+  store.remove('room');
+}
+
+function renderRoom() {
+  const { code, minutes, increment, you } = match.view;
+  $('roomCode').textContent = code;
+  const time = minutes ? `${minutes} phút mỗi bên${increment ? `, cộng ${increment} giây mỗi nước` : ''}` : 'không tính giờ';
+  $('roomNote').textContent = `Bạn cầm quân ${TEAM_NAME[you]}, ${time}`;
+}
+
+$('roomShare').addEventListener('click', async () => {
+  const text = `Vào chơi cờ với tôi trong Cờ vua Đông Hồ. Chọn "Bạn bè, qua mạng" rồi nhập mã phòng ${match.view.code}`;
+  try {
+    if (navigator.share) { await navigator.share({ text }); return; }
+    await navigator.clipboard.writeText(text);
+    toast('Đã sao chép lời mời, hãy dán vào tin nhắn');
+  } catch (err) {
+    if (err.name !== 'AbortError') toast(`Máy này không cho sao chép. Hãy đọc mã ${match.view.code} cho bạn của bạn.`);
+  }
+});
+$('roomLeave').addEventListener('click', () => { leaveRoom(); open('home'); });
+
+// The question or news at the foot of the board: [text, yes, action, no, action]
+function offer() {
+  const { view } = match;
+  const rival = view.you === 'w' ? 'b' : 'w';
+  const leave = ['Rời phòng', () => { leaveRoom(); open('home'); }];
+  if (view.status === 'playing' && !state.result) {
+    if (view.draw === rival) return ['Đối thủ xin hòa', 'Đồng ý hòa', () => match.act('draw'), 'Từ chối', () => match.act('decline')];
+    if (view.away >= 120) return ['Đối thủ đã rời hơn 2 phút', state.moves.length > 1 ? 'Nhận thắng' : 'Hủy ván', () => match.act('claim')];
+    if (view.draw === view.you) return ['Đã xin hòa, chờ đối thủ trả lời'];
+    if (view.away >= 30) return ['Đối thủ đang mất kết nối'];
+    return null;
+  }
+  if (!state.result) return null;
+  if (view.closed || match.broken) return ['Đối thủ đã rời phòng', null, null, ...leave];
+  if (view.rematch === view.you) return ['Đang chờ đối thủ nhận đấu lại', null, null, ...leave];
+  return [view.rematch === rival ? 'Đối thủ muốn đấu lại' : 'Đấu thêm ván nữa?', 'Đấu lại, đổi bên', () => match.act('rematch'), ...leave];
+}
+let offered = null;
+function renderOffer() {
+  offered = state.remote && state.mode === 'play' && match?.view && !state.promoting && !state.confirming ? offer() : null;
+  $('offer').hidden = !offered;
+  if (!offered) return;
+  const [text, yes, , no] = offered;
+  setText($('offerText'), text);
+  setText($('offerYes'), yes ?? '');
+  setText($('offerNo'), no ?? '');
+  $('offerYes').hidden = !yes;
+  $('offerNo').hidden = !no;
+  $('rematch').disabled = !state.result || !!match.view.closed;
+}
+$('offerYes').addEventListener('click', () => offered?.[2]());
+$('offerNo').addEventListener('click', () => offered?.[4]());
+
+// Runs a request for a room with its button off, and enters the room it gives.
+async function requestRoom(button, request) {
+  if (button.disabled) return;
+  if (!await gameReady) { toast('Máy này không mở được 3D nên chưa chơi được'); return; }
+  button.disabled = true;
+  try {
+    const view = await request();
+    if (view.error) {
+      toast({
+        not_found: 'Không thấy phòng này. Hãy xem lại mã, hoặc bảo bạn của bạn tạo phòng mới.',
+        full: 'Phòng này đã đủ hai người',
+      }[view.error] ?? 'Chưa mở được phòng, hãy thử lại');
+      return;
+    }
+    enterRoom({ id: view.id, token: view.token });
+    match.view = view;
+    roomStatus = view.status;
+    if (view.status === 'waiting') open('room');
+    else openMatch();
+  } catch (err) {
+    console.info('Could not get a room:', err.message);
+    toast('Chưa kết nối được. Hãy kiểm tra mạng rồi thử lại.');
+  } finally {
+    button.disabled = false;
+  }
+}
+
+// False when the player would rather stay in the room.
+async function mayLeaveRoom() {
+  if (!match) return true;
+  const { status, moves } = match.view ?? {};
+  const note = status === 'waiting' ? 'Mã phòng cũ sẽ không dùng được nữa.' : moves?.length > 1 ? 'Ván đang chơi sẽ tính là bạn thua.' : 'Ván đang chơi sẽ bị hủy.';
+  if (status !== 'over' && !await ask('Rời phòng đang mở?', note, 'Rời phòng', 'Ở lại')) return false;
+  leaveRoom();
+  renderHome();
+  return true;
+}
+
+$('join').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!await mayLeaveRoom()) return;
+  $('joinCode').blur();
+  await requestRoom($('join').querySelector('button'), () => joinRoom($('joinCode').value));
+});
+
 // -------------------------------------------------------------------- home ---
 const setup = $('setup');
 
@@ -387,6 +605,14 @@ function renderHome() {
   const choice = { opponent: 'may', level: 'vua', color: 'w', time: '0+0', ...store.read('setup') };
   for (const [name, value] of Object.entries(choice)) if (setup.elements[name]) setup.elements[name].value = value;
   showSetup();
+  if (match?.view) {
+    const { code, status, moves } = match.view;
+    $('resume').hidden = false;
+    setText($('resumeTitle'), `Vào lại phòng ${code}`);
+    $('resumeNote').textContent = status === 'waiting' ? 'Đang chờ bạn vào phòng' : status === 'over' ? 'Ván đã xong' : `Đang chơi, đã đi ${Math.ceil(moves.length / 2)} nước`;
+    return;
+  }
+  setText($('resumeTitle'), 'Chơi tiếp');
   const saved = store.read('game');
   const going = !!saved?.moves?.length;
   $('resume').hidden = !going;
@@ -396,8 +622,11 @@ function renderHome() {
   }
 }
 function showSetup() {
-  const alone = setup.elements.opponent.value !== 'nguoi';
-  $('levelField').hidden = $('colorField').hidden = !alone;
+  const opponent = setup.elements.opponent.value;
+  $('levelField').hidden = opponent !== 'may';
+  $('colorField').hidden = opponent === 'nguoi';
+  $('join').hidden = opponent !== 'mang';
+  setText($('start'), opponent === 'mang' ? 'Tạo phòng' : 'Chơi');
 }
 setup.addEventListener('change', () => {
   showSetup();
@@ -407,12 +636,23 @@ setup.addEventListener('submit', async (event) => {
   event.preventDefault();
   if (!await gameReady) { toast('Máy này không mở được 3D nên chưa chơi được'); return; }
   const { opponent, level, color, time } = Object.fromEntries(new FormData(setup));
-  if (!$('resume').hidden && !await ask('Bỏ ván đang chơi?', 'Ván đang chơi dở sẽ không được lưu.', 'Chơi ván mới', 'Giữ ván cũ')) return;
+  const online = opponent === 'mang';
+  if (!await mayLeaveRoom()) return;
+  if (!online && !$('resume').hidden && !await ask('Bỏ ván đang chơi?', 'Ván đang chơi dở sẽ không được lưu.', 'Chơi ván mới', 'Giữ ván cũ')) return;
   const [minutes, increment] = time.split('+').map(Number);
   const side = color === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : color;
+  if (online) {
+    await requestRoom($('start'), () => createRoom(side, minutes, increment));
+    return;
+  }
   startGame({ player: opponent === 'nguoi' ? null : side, level, minutes, increment });
 });
-$('resume').addEventListener('click', async () => { if (await gameReady) resumeGame(); });
+$('resume').addEventListener('click', async () => {
+  if (!await gameReady) return;
+  if (!match?.view) resumeGame();
+  else if (match.view.status === 'waiting') open('room');
+  else openMatch();
+});
 
 // ------------------------------------------------------ lessons and puzzles ---
 let lessonView = {};
@@ -512,8 +752,8 @@ function renderHistory() {
   const date = new Intl.DateTimeFormat('vi', { day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   const items = games.map((entry) => {
     const { player, winner, level, moves } = entry;
-    const outcome = !winner ? 'Hòa' : !player ? `Phe ${TEAM_NAME[winner]} thắng` : player === winner ? 'Bạn thắng' : 'Máy thắng';
-    const who = player ? `Máy, mức ${LEVEL_NAME[level]}` : 'Hai người chơi';
+    const outcome = !winner ? 'Hòa' : !player ? `Phe ${TEAM_NAME[winner]} thắng` : player === winner ? 'Bạn thắng' : entry.online ? 'Đối thủ thắng' : 'Máy thắng';
+    const who = entry.online ? 'Bạn bè, qua mạng' : player ? `Máy, mức ${LEVEL_NAME[level]}` : 'Hai người chơi';
     const button = make('button', { type: 'button', className: 'item' },
       icon('p-k', 'solid'),
       make('span', { className: 'words' }, make('b', { textContent: `${outcome} (${entry.title.toLowerCase()})` }),
@@ -642,14 +882,20 @@ if (firstVisit) showBoard(); else open('home');
 const gameReady = (async () => {
   try {
     const { ChessGame } = await import('./game.js');
+    ({ Match } = await import('./match.js'));
     await new Promise((resolve) => {
       game = new ChessGame($('board'), {
         settings,
         onChange: (next) => { onChange(next); if (next.ready) resolve(); },
         onDrag: () => trainer?.dragged(),
         onSound: play,
-        onMove: (move) => { if (clock.side === move.color) clock.press(move.color); },
-        onSettled: (move) => trainer.settled(move),
+        onMove: (move) => {
+          if (clock.side === move.color) clock.press(move.color);
+          if (!game.remote) return;
+          if (game.chess.history().length > 1 && !game.result) clock.start(game.chess.turn()); // until the server's answer
+          match?.moved(move);
+        },
+        onSettled: (move) => { if (game.remote) match?.settled(); else trainer.settled(move); },
         // leave time for the moves still to come
         thinkTime: (ms) => (clock.limited ? Math.max(50, Math.min(ms, clock.time(game.chess.turn()) / 25 + clock.increment * 700)) : ms),
       });
@@ -673,5 +919,7 @@ const gameReady = (async () => {
 })();
 gameReady.then((ok) => {
   if (ok && firstVisit) trainer.openLesson(INTRO);
+  const seat = store.read('room');
+  if (ok && seat && !match) enterRoom(seat);
 });
 ads.start();

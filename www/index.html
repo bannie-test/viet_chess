@@ -66,6 +66,11 @@
       <button type="button" class="solid-button" id="confirmYes">Đi</button>
       <button type="button" class="plain-button" id="confirmNo">Hủy</button>
     </div>
+    <div class="ask" id="offer" role="group" aria-labelledby="offerText" hidden>
+      <p id="offerText" role="status"></p>
+      <button type="button" class="solid-button" id="offerYes"></button>
+      <button type="button" class="plain-button" id="offerNo"></button>
+    </div>
   </div>
 
   <div class="seat" id="seatBottom"></div>
@@ -124,12 +129,13 @@
       <img class="cover" src="ban-co.webp" alt="">
     </div>
     <div class="form">
-      <button type="button" class="resume" id="resume" hidden><svg aria-hidden="true"><use href="#i-next"/></svg><span>Chơi tiếp<small id="resumeNote"></small></span></button>
+      <button type="button" class="resume" id="resume" hidden><svg aria-hidden="true"><use href="#i-next"/></svg><span><span id="resumeTitle">Chơi tiếp</span><small id="resumeNote"></small></span></button>
       <form class="card" id="setup">
         <fieldset class="field"><legend>Đối thủ</legend>
           <div class="segments">
             <label><input type="radio" name="opponent" value="may"><span>Máy</span></label>
             <label><input type="radio" name="opponent" value="nguoi"><span>Hai người, một máy</span></label>
+            <label><input type="radio" name="opponent" value="mang"><span>Bạn bè, qua mạng</span></label>
           </div>
         </fieldset>
         <fieldset class="field" id="levelField"><legend>Độ khó</legend>
@@ -159,6 +165,13 @@
         </fieldset>
         <button type="submit" class="solid-button play" id="start">Chơi</button>
       </form>
+      <form class="card" id="join" hidden>
+        <label class="field" for="joinCode"><b>Bạn có mã phòng?</b></label>
+        <div class="join">
+          <input id="joinCode" name="code" placeholder="Mã 6 ký tự" maxlength="6" required autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go">
+          <button type="submit" class="plain-button">Vào phòng</button>
+        </div>
+      </form>
     </div>
     <nav aria-label="Các phần khác">
       <div class="tiles">
@@ -168,6 +181,21 @@
         <button type="button" data-open="settings"><svg aria-hidden="true"><use href="#i-gear"/></svg>Cài đặt</button>
       </div>
     </nav>
+  </div>
+</section>
+
+<section class="screen" id="room" aria-labelledby="roomTitle" hidden>
+  <header><button type="button" class="icon-button" data-back aria-label="Quay lại"><svg aria-hidden="true"><use href="#i-back"/></svg></button><h1 id="roomTitle">Phòng chơi</h1></header>
+  <div class="column">
+    <section class="card invite">
+      <p>Gửi mã này cho bạn của bạn</p>
+      <output class="code" id="roomCode"></output>
+      <p id="roomNote"></p>
+      <button type="button" class="solid-button" id="roomShare">Gửi lời mời</button>
+      <button type="button" class="plain-button" id="roomLeave">Hủy phòng</button>
+    </section>
+    <p id="roomStatus" role="status">Đang chờ bạn vào phòng. Ván sẽ tự mở.</p>
+    <p>Người được mời mở game, chọn "Bạn bè, qua mạng" rồi nhập mã.</p>
   </div>
 </section>
 

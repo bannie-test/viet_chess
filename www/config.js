@@ -8,3 +8,10 @@ export const ADS = {
   // Quảng cáo toàn màn hình chỉ hiện giữa hai ván, sau ván đã chơi xong
   interstitialMinMinutes: 3,
 };
+
+// Máy chủ phòng chơi (Supabase). Khóa này là khóa công khai, được phép nằm trong ứng dụng;
+// quyền truy cập do các hàm trong supabase/migrations quyết định. Không bao giờ đặt khóa bí mật ở đây.
+export const ONLINE = {
+  url: 'https://ugaayfmivphukflgbhfb.supabase.co',
+  key: 'sb_publishable_g8n7-2DAHpHVlYMP-uKDow_NNWsyUa4',
+};

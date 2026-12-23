@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { extname, join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { chromium } from 'playwright';
+import { startRoomServer } from './helpers/room-server.mjs';
 
 const ROOT = new URL('../www/', import.meta.url).pathname;
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png', '.woff2': 'font/woff2' };
@@ -25,9 +26,32 @@ before(async () => {
 });
 after(async () => { await browser?.close(); server?.close(); });
 
+const ROOMS = 'https://ugaayfmivphukflgbhfb.supabase.co/';
+
+// Answers the page's room requests from the test server. rooms: { server, live }
+async function connect(context, rooms) {
+  await context.route(ROOMS + '**', async (route) => {
+    const name = new URL(route.request().url()).pathname.split('/').pop();
+    return route.fulfill({ json: await rooms.server.rpc(name, route.request().postDataJSON()) });
+  });
+  await context.routeWebSocket(/\/realtime\/v1\/websocket/, (socket) => {
+    if (!rooms.live) { socket.close(); return; }
+    let joined = null;
+    const stop = rooms.server.onSent(({ topic, event, payload }) => {
+      if (joined === `realtime:${topic}`) socket.send(JSON.stringify({ topic: joined, event: 'broadcast', ref: null, payload: { type: 'broadcast', event, payload } }));
+    });
+    socket.onClose(stop);
+    socket.onMessage((text) => {
+      const { topic, event, ref } = JSON.parse(text);
+      if (event === 'phx_join') joined = topic;
+      socket.send(JSON.stringify({ topic, event: 'phx_reply', ref, payload: { status: 'ok', response: {} } }));
+    });
+  });
+}
+
 // Opens the game and hands `play` some helpers; also fails on page errors and requests to other hosts.
 async function open(options, play) {
-  const { init, store = {}, start = 'may', ...page } = options;
+  const { init, rooms, store = {}, start = 'may', ...page } = options;
   const context = await browser.newContext(page);
   // keep what the page stores across reloads, but begin with `store`
   await context.addInitScript((values) => {
@@ -36,11 +60,12 @@ async function open(options, play) {
     for (const [key, value] of Object.entries(values)) localStorage.setItem(key, JSON.stringify(value));
   }, { introSeen: true, ...store });
   if (init) await context.addInitScript(init);
+  if (rooms) await connect(context, rooms);
   const p = await context.newPage();
   const problems = [];
   p.on('pageerror', (err) => problems.push(err.message));
   p.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/GL Driver|GPU stall/.test(m.text())) problems.push(m.text()); });
-  p.on('request', (r) => { if (!/^(data|blob):/.test(r.url()) && !r.url().startsWith(base)) problems.push('external ' + r.url()); });
+  p.on('request', (r) => { if (!/^(data|blob):/.test(r.url()) && !r.url().startsWith(base) && !(rooms && r.url().startsWith(ROOMS))) problems.push('external ' + r.url()); });
   const ready = () => p.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 20000 });
   await p.goto(base);
   await ready();
@@ -378,6 +403,148 @@ function fakeAndroid({ consent, startedAgo = 0 }) {
     return Promise.resolve(answers[method]?.(options) ?? {});
   };
 }
+
+describe('online', { concurrency: 2 }, () => {
+  let server;
+  before(async () => { server = await startRoomServer(); });
+  after(() => server?.close());
+
+  // Two players in one room, the first with the red pieces.
+  const pair = (rooms, play, { time = '0+0', speed = 'tat' } = {}) => open({ ...PHONE, start: null, store: { settings: { speed } }, rooms: { server, ...rooms[0] } }, (a) => open({ viewport: { width: 900, height: 600 }, start: null, store: { settings: { speed } }, rooms: { server, ...rooms[1] } }, async (b) => {
+    await a.choose('opponent', 'mang');
+    await a.choose('time', time);
+    await a.p.click('#start');
+    await a.p.waitForSelector('#room:not([hidden])');
+    const code = await a.p.textContent('#roomCode');
+    assert.match(code, /^[A-Z2-9]{6}$/);
+    await b.choose('opponent', 'mang');
+    await b.p.fill('#joinCode', code.toLowerCase());
+    await b.p.click('#join button');
+    for (const { p } of [a, b]) await p.waitForFunction(() => game.remote && document.getElementById('home').hidden && document.getElementById('room').hidden);
+    // a move by one player, seen by the other
+    const turn = async (from, to, text) => {
+      const count = (await from.moves()).length + 1;
+      await from.go(text);
+      await to.p.waitForFunction((n) => game.chess.history().length === n && !game.moving, count);
+    };
+    await play(a, b, turn, code);
+  }));
+  const text = (player, id, want) => player.p.waitForFunction(([i, w]) => { const el = document.getElementById(i); return el.checkVisibility() && el.textContent.includes(w); }, [id, want]);
+  const live = [{ live: true }, { live: true }];
+
+  test('two friends play to mate, rematch with colours swapped, and leave', () => pair(live, async (a, b, turn, code) => {
+    assert.equal(await b.p.evaluate(() => game.bottom), 'b');
+    assert.equal(await a.p.textContent('#heading'), `Phòng ${code}`);
+    assert.equal(await a.p.textContent('#seatTop b'), 'Đối thủ');
+    assert.equal(await b.note(), 'Chờ đối thủ đi');
+    assert.ok(await a.p.isDisabled('#undo') && await a.p.isDisabled('#hint'));
+    await turn(a, b, 'f2f3');
+    await a.tap('g2', 'g4'); // not this player's turn
+    assert.equal((await a.moves()).length, 1);
+    await turn(b, a, 'e7e5');
+    await turn(a, b, 'g2g4');
+    await turn(b, a, 'd8h4');
+    for (const { p } of [a, b]) await p.waitForSelector('#result[open]');
+    assert.equal(await a.p.textContent('#resultTitle'), 'Chiếu hết');
+    assert.ok(await a.inSync() && await b.inSync());
+    await a.p.click('#rematch');
+    await text(a, 'offerText', 'Đang chờ');
+    await b.p.click('#rematch');
+    for (const { p } of [a, b]) await p.waitForFunction(() => !game.chess.history().length && !document.querySelector('dialog[open]'));
+    assert.equal(await a.p.evaluate(() => game.player), 'b');
+    await turn(b, a, 'e2e4');
+    await turn(a, b, 'c7c5');
+    await b.p.click('#resign');
+    await b.p.click('#questionYes');
+    await a.p.waitForSelector('#result[open]');
+    assert.equal(await a.p.textContent('#resultTitle'), 'Đối thủ đầu hàng');
+    await a.p.click('#toHome');
+    await a.p.waitForSelector('#home:not([hidden])');
+    assert.equal(await a.saved('room'), null);
+    await b.p.waitForFunction(() => document.getElementById('rematch').disabled);
+    const history = await a.saved('history');
+    assert.deepEqual(history.map(({ online, player, winner }) => [online, player, winner]), [[true, 'b', 'b'], [true, 'w', 'b']]);
+    await a.p.click('[data-open=history]');
+    assert.match(await a.p.textContent('#historyList'), /Bạn thắng \(đối thủ đầu hàng\)Bạn bè, qua mạng/);
+  }, { speed: 'vua' }));
+
+  test('works without the channel, offers a draw, and returns to the room after a restart', () => pair([{}, { live: true }], async (a, b, turn, code) => {
+    await turn(a, b, 'e2e4');
+    await turn(b, a, 'e7e5');
+    await b.p.reload();
+    await b.ready();
+    await text(b, 'resumeTitle', code);
+    await a.go('g1f3');
+    await b.p.click('#resume');
+    await b.p.waitForFunction(() => game.chess.history().length === 3 && !game.moving);
+    assert.ok(await b.inSync());
+    await b.p.click('#draw');
+    await b.p.click('#questionYes');
+    await text(a, 'offerText', 'Đối thủ xin hòa');
+    const inside = await a.p.evaluate(() => { const [q, s] = ['offer', 'stage'].map((id) => document.getElementById(id).getBoundingClientRect()); return q.left >= 0 && q.right <= innerWidth && q.bottom <= s.bottom && q.top >= s.top; });
+    assert.ok(inside);
+    await a.p.click('#offerNo');
+    await b.p.waitForFunction(() => document.getElementById('offer').hidden);
+    await a.p.click('#leave'); // the game goes on
+    await a.p.click('#resume');
+    await a.p.click('#draw');
+    await a.p.click('#questionYes');
+    await b.p.click('#offerYes');
+    await a.p.waitForSelector('#result[open]');
+    assert.equal(await a.p.textContent('#resultNote'), 'Hai bên đồng ý hòa');
+  }));
+
+  test('sends a move made without a connection once it is back', () => {
+    return pair(live, async (a, b) => {
+      await a.p.evaluate(() => { window.realFetch = fetch; window.fetch = () => Promise.reject(new Error('offline')); });
+      await a.go('e2e4');
+      await text(a, 'heading', 'Đang kết nối lại');
+      assert.equal((await b.moves()).length, 0);
+      await a.p.evaluate(() => { window.fetch = window.realFetch; });
+      await b.p.waitForFunction(() => game.chess.history().length === 1);
+      await text(a, 'heading', 'Phòng');
+    });
+  });
+
+  test('both clocks follow the server, which ends the game on time', () => pair(live, async (a, b, turn) => {
+    await turn(a, b, 'e2e4');
+    await turn(b, a, 'e7e5');
+    await a.p.waitForSelector('#seatBottom time.running');
+    await b.p.waitForSelector('#seatTop time.running');
+    await a.p.click('[data-open=settings]'); // does not stop the clock
+    const { id } = await a.saved('room');
+    await server.db.query("update private.rooms set turn_at = turn_at - interval '56 seconds' where id = $1", [id]);
+    await a.p.click('#settings [data-back]');
+    for (const { p } of [a, b]) await p.waitForSelector('#result[open]', { timeout: 20000 });
+    assert.equal(await b.p.textContent('#resultTitle'), 'Hết giờ');
+    assert.equal(await a.p.textContent('#resultNote'), 'Phe Chàm thắng');
+  }, { time: '1+0' }));
+
+  test('explains a wrong code and a missing connection, and cancels a room', () => {
+    const rooms = { server, live: true };
+    return open({ ...PHONE, start: null, rooms }, async ({ p, choose, saved }) => {
+      await choose('opponent', 'mang');
+      await p.fill('#joinCode', 'ZZZZZZ');
+      assert.ok(await p.evaluate(() => [...document.querySelectorAll('#home button, #home input')].every((el) => el.getBoundingClientRect().right <= innerWidth)));
+      await p.press('#joinCode', 'Enter');
+      await p.waitForFunction(() => document.getElementById('toast').textContent.startsWith('Không thấy phòng này'));
+      await p.evaluate(() => { window.realFetch = fetch; window.fetch = () => Promise.reject(new Error('offline')); });
+      await p.click('#start');
+      await p.waitForFunction(() => document.getElementById('toast').textContent.startsWith('Chưa kết nối được'));
+      await p.evaluate(() => { window.fetch = window.realFetch; });
+      await p.click('#start');
+      await p.waitForSelector('#room:not([hidden])');
+      const code = await p.textContent('#roomCode');
+      await p.click('#room [data-back]');
+      assert.match(await p.textContent('#resume'), new RegExp(`Vào lại phòng ${code}`));
+      await p.click('#resume');
+      await p.click('#roomLeave');
+      assert.ok(await p.isHidden('#resume'));
+      assert.equal(await saved('room'), null);
+      assert.deepEqual(await server.rpc('join_room', { code }), { error: 'not_found' });
+    });
+  });
+});
 
 describe('ads', { concurrency: 3 }, () => {
   // runs ads.js against a stand-in for the Capacitor module

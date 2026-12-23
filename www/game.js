@@ -151,6 +151,7 @@ export class ChessGame {
     this.locked = false; // the exercise is not waiting for a move
     this.review = null; // { start, moves, ply } in 'view' mode
     this.player = 'w'; // the side the person plays; null for two players
+    this.remote = false; // the other side is a person elsewhere, whose moves the caller plays
     this.level = 'vua'; // a key of LEVELS
     this.pieces = new Map(); // square -> piece group
     this.tweens = [];
@@ -245,6 +246,7 @@ export class ChessGame {
   enter(mode) {
     this.interrupt();
     this.mode = mode;
+    this.remote = false;
     this.ended = null;
     this.goals = [];
     this.locked = false;
@@ -261,10 +263,11 @@ export class ChessGame {
     this.refresh();
   }
 
-  // Carries on with a game from save().
+  // Carries on with a game from save(). With `remote`, against somebody elsewhere: see this.remote.
   openGame(saved) {
     if (!this.ready) return;
     this.enter('play');
+    this.remote = !!saved.remote;
     this.chess = new Chess();
     this.restore(saved);
     this.lookFrom(this.player || (this.settings.flip ? this.chess.turn() : 'w'));
@@ -281,7 +284,7 @@ export class ChessGame {
   }
 
   undo() {
-    if (!this.ready || this.mode !== 'play' || this.result) return;
+    if (!this.ready || this.mode !== 'play' || this.result || this.remote) return;
     this.interrupt();
     this.chess.undo();
     // against the computer, go back to the person's own turn
@@ -352,7 +355,7 @@ export class ChessGame {
 
   // Shows a good move for the side to play.
   async suggest() {
-    if (!this.canPlay || this.hinting) return;
+    if (!this.canPlay || this.hinting || this.remote) return;
     this.clearSelection();
     this.hinting = true;
     this.update();
@@ -594,7 +597,7 @@ export class ChessGame {
 
   async playComputer() {
     if (!this.ready || this.moving || this.mode !== 'play' || this.result) return;
-    if (!this.player || this.chess.turn() === this.player) return;
+    if (!this.player || this.remote || this.chess.turn() === this.player) return;
     const level = LEVELS[this.level];
     const move = await this.think({ ...level, ms: this.thinkTime(level.ms) });
     if (move) this.play(move);
@@ -649,7 +652,7 @@ export class ChessGame {
     if (this.promotion) return ['Phong cấp', 'Chọn quân thay cho Tốt'];
     if (this.pending) return ['Xác nhận', `${PIECE_NAME[chess.get(this.pending.from).type]} ${this.pending.from} đến ${this.pending.to}?`];
     let hint = 'Chọn một quân để đi';
-    if (this.player && chess.turn() !== this.player) hint = 'Máy đang nghĩ';
+    if (this.player && chess.turn() !== this.player) hint = this.remote ? 'Chờ đối thủ đi' : 'Máy đang nghĩ';
     else if (this.hinting) hint = 'Máy đang tính';
     else if (this.hint) hint = `Gợi ý: ${PIECE_NAME[chess.get(this.hint.from).type]} ${this.hint.from} đến ${this.hint.to}`;
     else if (this.selected) hint = `${PIECE_NAME[chess.get(this.selected).type]} ${this.selected}: ${this.settings.targets ? 'chọn ô có dấu xanh' : 'chọn ô để đến'}`;
@@ -675,8 +678,9 @@ export class ChessGame {
       bottom: this.bottom,
       promoting: !!this.promotion,
       confirming: !!this.pending,
-      canUndo: !this.result && played.length > (this.player === 'b' ? 1 : 0),
-      canHint: this.canPlay && !this.hinting,
+      remote: this.remote,
+      canUndo: !this.remote && !this.result && played.length > (this.player === 'b' ? 1 : 0),
+      canHint: !this.remote && this.canPlay && !this.hinting,
       player: this.player,
       level: this.level,
       result: this.moving ? null : this.result,
