@@ -1,11 +1,19 @@
 // The computer opponent: iterative-deepening alpha-beta with a capture search, on top of chess.js.
 //
-//   const move = await findBestMove(fen, { seen, ms: 900, alive: () => true });
+//   const move = await findBestMove(fen, { seen, ...LEVELS.kho });
 //
 // It uses chess.js's internal 0x88 board and its _moves/_makeMove/_undoMove, which are much faster
 // than the public API. Those are private, so re-check this file when updating vendor/chess.js.
 
-import { Chess } from 'chess.js';
+import { Chess } from './vendor/chess.js'; // a path, because import maps do not reach workers
+
+// How each difficulty plays: search depth, thinking time and how careless it is (in centipawns).
+export const LEVELS = {
+  de: { maxDepth: 1, ms: 300, noise: 140 },
+  vua: { maxDepth: 2, ms: 700, noise: 45 },
+  kho: { maxDepth: 4, ms: 1200, noise: 4 },
+  ratkho: { maxDepth: 12, ms: 4000, noise: 2 },
+};
 
 const VALUE = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 0 };
 const MATE = 30000;
@@ -123,38 +131,32 @@ function search(chess, depth, alpha, beta, ply, clock) {
  * @param {object} options
  * @param {Record<string, number>} options.seen  how often each positionKey has occurred in the game
  * @param {number} options.ms                    thinking time
- * @param {() => boolean} options.alive          return false to abandon the search
- * @returns {Promise<{from: string, to: string, promotion?: string} | null>} null when abandoned
+ * @param {number} options.maxDepth              how many plies to look ahead at most
+ * @param {number} options.noise                 random error per move, in centipawns
+ * @returns {Promise<{from: string, to: string, promotion?: string} | null>} null when there is no move
  */
-export async function findBestMove(fen, { seen = {}, ms = 900, alive = () => true } = {}) {
+export async function findBestMove(fen, { seen = {}, ms = 1200, maxDepth = 12, noise = 4 } = {}) {
   const chess = new Chess(fen);
   const byScore = (a, b) => b.score - a.score;
   let ranked = chess._moves({ legal: true })
-    .map((move) => ({ move, score: moveOrder(move) + Math.random() * 6 }))
+    .map((move) => ({ move, score: moveOrder(move) + Math.random() }))
     .sort(byScore);
   let best = ranked[0];
   if (!best) return null;
 
   const deadline = performance.now() + ms;
-  let lastPause = performance.now();
-  for (let depth = 1; depth <= 9; depth++) {
+  for (let depth = 1; depth <= maxDepth; depth++) {
     const scored = [];
     let top = -INFINITY;
     try {
       for (const { move } of ranked) {
-        // hand the thread back regularly so the board keeps animating
-        if (performance.now() - lastPause > 14) {
-          await new Promise((resolve) => setTimeout(resolve, 0));
-          lastPause = performance.now();
-        }
-        if (!alive()) return null;
         const clock = { nodes: 0, end: depth === 1 ? Infinity : deadline }; // depth 1 always finishes
         if (performance.now() > clock.end) throw new OutOfTime();
         let score = withMove(chess, move, () =>
           (seen[positionKey(chess)] || 0) >= 2
             ? 0 // would be a threefold repetition
-            : -search(chess, depth - 1, -INFINITY, -top + 12, 1, clock));
-        score += Math.random() * (depth < 3 ? 8 : 4); // a little variety between games
+            : -search(chess, depth - 1, -INFINITY, -top + noise + 8, 1, clock));
+        score += Math.random() * noise; // variety between games, and mistakes on the easy levels
         scored.push({ move, score });
         top = Math.max(top, score);
       }

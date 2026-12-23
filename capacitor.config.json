@@ -1,0 +1,7 @@
+{
+  "appId": "vn.covuadongho.game",
+  "appName": "Cờ vua Đông Hồ",
+  "webDir": "www",
+  "backgroundColor": "#edb64b",
+  "android": { "minWebViewVersion": 105 }
+}

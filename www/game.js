@@ -6,9 +6,9 @@
 // The canvas fills its parent element. Throws if WebGL is not available.
 
 import * as THREE from 'three';
-import { Chess } from 'chess.js';
+import { Chess } from './vendor/chess.js';
 import { SQUARE, createBoard } from './board.js';
-import { findBestMove, positionKey } from './engine.js';
+import { LEVELS, findBestMove, positionKey } from './engine.js';
 import { BUILDERS } from './pieces.js';
 
 const MODEL = { k: 'vua', q: 'hau', r: 'xe', b: 'tuong', n: 'ma', p: 'tot' };
@@ -81,6 +81,8 @@ const PAINT = {
   moveThrough: markerMaterial(0x2f7a55, 0.6, { depthTest: false }), // visible through pieces in front
   selected: markerMaterial(0x2f7a55, 0.5),
   lastMove: markerMaterial(0x35689a, 0.55),
+  hint: markerMaterial(0x8f2415, 0.6),
+  hintThrough: markerMaterial(0x8f2415, 0.6, { depthTest: false }),
   check: markerMaterial(0xd8432b, 0.75),
   cursor: markerMaterial(0x1d1714, 0.95),
 };
@@ -92,13 +94,14 @@ export class ChessGame {
    * @param {object} [options]
    * @param {(state: object) => void} [options.onChange]  called with everything the UI shows
    * @param {() => void} [options.onDrag]                 the player started turning the board by hand
-   * @param {number} [options.thinkMs]                    computer thinking time per move
+   * @param {(name: 'move'|'capture'|'check'|'end') => void} [options.onSound]
+   * @param {object} [options.saved]                      a game from save(), to carry on with
    */
-  constructor(canvas, { onChange = () => {}, onDrag = () => {}, thinkMs = 900 } = {}) {
+  constructor(canvas, { onChange = () => {}, onDrag = () => {}, onSound = () => {}, saved = null } = {}) {
     this.canvas = canvas;
     this.onChange = onChange;
     this.onDrag = onDrag;
-    this.thinkMs = thinkMs;
+    this.onSound = onSound;
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace; // the print shader writes final colours
@@ -119,14 +122,18 @@ export class ChessGame {
 
     this.chess = new Chess();
     this.player = 'w'; // the side the person plays; null for two players
+    this.level = 'vua'; // a key of LEVELS
     this.pieces = new Map(); // square -> piece group
     this.tweens = [];
     this.ready = false;
     this.disposed = false;
     this.moving = false;
-    this.search = 0; // increases to abandon a search in progress
+    this.worker = null; // exists only while the engine is thinking
+    this.hint = null; // a move suggested to the player
+    this.hinting = false;
     this.cursor = null; // keyboard cursor square
     this.clearSelection();
+    if (saved) this.restore(saved);
 
     this.raycaster = new THREE.Raycaster();
     this.boardPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -136,6 +143,7 @@ export class ChessGame {
     this.bindInput();
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas.parentElement);
+    canvas.addEventListener('webglcontextrestored', () => this.requestFrame()); // Android may drop it in the background
     this.load();
   }
 
@@ -155,6 +163,31 @@ export class ChessGame {
     this.ready = true;
     this.resize();
     this.refresh();
+  }
+
+  // ---------------------------------------------------------- saved games ---
+  save() {
+    const moves = this.chess.history({ verbose: true });
+    return {
+      start: moves.length ? moves[0].before : this.chess.fen(),
+      moves: moves.map((move) => move.san),
+      player: this.player,
+      level: this.level,
+    };
+  }
+
+  // Anything unreadable is ignored, which leaves a new game.
+  restore({ start, moves, player, level }) {
+    try {
+      const chess = new Chess(start);
+      for (const move of moves) chess.move(move);
+      this.chess = chess;
+      if ([null, 'w', 'b'].includes(player)) this.player = player;
+      if (Object.hasOwn(LEVELS, level)) this.level = level;
+      if (this.player === 'b') [this.yaw, this.pitch] = VIEWS.cham;
+    } catch (err) {
+      console.warn('Could not restore the saved game:', err);
+    }
   }
 
   // ------------------------------------------------------------- commands ---
@@ -180,6 +213,28 @@ export class ChessGame {
     this.player = color;
     if (color) this.setView(TEAM[color]);
     this.refresh();
+  }
+
+  setLevel(level) {
+    if (!this.ready) return;
+    this.level = level;
+    if (this.hinting || !this.worker) { this.notify(); return; }
+    this.stopThinking(); // think again at the new level
+    this.notify();
+    this.playComputer();
+  }
+
+  // Shows a good move for the side to play.
+  async suggest() {
+    if (!this.canPlay || this.hinting) return;
+    this.clearSelection();
+    this.hinting = true;
+    this.update();
+    const move = await this.think(LEVELS.kho);
+    if (!move) return; // something else happened meanwhile
+    this.hinting = false;
+    this.hint = move;
+    this.update();
   }
 
   promote(type) {
@@ -209,6 +264,7 @@ export class ChessGame {
 
   dispose() {
     this.disposed = true;
+    this.stopThinking();
     cancelAnimationFrame(this.frame);
     this.resizeObserver.disconnect();
     this.renderer.dispose();
@@ -223,8 +279,14 @@ export class ChessGame {
   }
 
   interrupt() {
-    this.search++;
+    this.stopThinking();
     this.clearSelection();
+  }
+
+  stopThinking() {
+    this.stopEngine();
+    this.hinting = false;
+    this.hint = null;
   }
 
   refresh() {
@@ -250,6 +312,7 @@ export class ChessGame {
   // Selects a piece, or plays the selected piece to a square.
   tap(square) {
     if (!this.canPlay) return;
+    this.stopThinking(); // the player has decided, so drop any hint
     const moves = square ? this.targets.filter((move) => move.to === square) : [];
     this.promotion = null;
     if (moves.length > 1) { // one move per promotion piece: ask which
@@ -275,6 +338,7 @@ export class ChessGame {
     const captures = this.chess.history({ verbose: true })
       .filter((m) => m.captured && m.color === this.chess.turn()).length;
     const move = this.chess.move(request);
+    this.stopThinking();
     this.clearSelection();
     this.moving = true;
 
@@ -313,6 +377,7 @@ export class ChessGame {
           this.pieceLayer.add(promoted);
           this.pieces.set(move.to, promoted);
         }
+        this.onSound(this.chess.isGameOver() ? 'end' : this.chess.isCheck() ? 'check' : move.captured ? 'capture' : 'move');
         this.update();
         this.playComputer();
       },
@@ -322,19 +387,50 @@ export class ChessGame {
   async playComputer() {
     if (!this.ready || this.moving || this.chess.isGameOver()) return;
     if (!this.player || this.chess.turn() === this.player) return;
-    const search = ++this.search;
+    const move = await this.think(LEVELS[this.level]);
+    if (move) this.play(move);
+  }
+
+  // Runs the engine on the current position. Resolves to null when the search was abandoned.
+  async think(options) {
+    this.stopEngine();
+    const fen = this.chess.fen();
+    const search = { fen, options: { ...options, seen: this.positionsSeen() } };
+    const pause = new Promise((resolve) => setTimeout(resolve, 350)); // an instant reply is hard to follow
+    let worker = null;
+    let move = null;
+    try {
+      worker = new Worker(new URL('./engine-worker.js', import.meta.url), { type: 'module' });
+      this.worker = worker;
+      move = await new Promise((resolve, reject) => {
+        worker.onmessage = ({ data }) => resolve(data.move);
+        worker.onerror = reject;
+        worker.postMessage(search);
+      });
+    } catch (err) {
+      console.warn('The engine worker failed, thinking on the main thread:', err);
+      move = await findBestMove(fen, { ...search.options, ms: Math.min(options.ms, 800) });
+    }
+    await pause;
+    if (this.disposed || this.worker !== worker || this.chess.fen() !== fen) return null;
+    this.stopEngine();
+    return move;
+  }
+
+  stopEngine() {
+    this.worker?.terminate();
+    this.worker = null;
+  }
+
+  // How often each position has occurred, so the engine can avoid or seek repetition.
+  positionsSeen() {
+    const moves = this.chess.history({ verbose: true });
+    const replay = new Chess(moves.length ? moves[0].before : this.chess.fen());
     const seen = {};
-    const replay = new Chess();
     const count = () => { const key = positionKey(replay); seen[key] = (seen[key] || 0) + 1; };
     count();
-    // a game loaded from a FEN has no history before that position
-    const moves = this.chess.history({ verbose: true });
-    if (moves.length) replay.load(moves[0].before);
     for (const move of moves) { replay.move(move.san); count(); }
-
-    const alive = () => !this.disposed && search === this.search;
-    const move = await findBestMove(this.chess.fen(), { seen, ms: this.thinkMs, alive });
-    if (move && alive()) this.play(move);
+    return seen;
   }
 
   // ------------------------------------------------------------- UI state ---
@@ -349,6 +445,8 @@ export class ChessGame {
     if (this.promotion) return ['Phong cấp', 'Chọn quân thay cho Tốt'];
     let hint = 'Chọn một quân để đi';
     if (this.player && chess.turn() !== this.player) hint = 'Máy đang nghĩ';
+    else if (this.hinting) hint = 'Đang tìm gợi ý';
+    else if (this.hint) hint = `Gợi ý: ${PIECE_NAME[chess.get(this.hint.from).type]} ${this.hint.from} đến ${this.hint.to}`;
     else if (this.selected) hint = `${PIECE_NAME[chess.get(this.selected).type]} ${this.selected}: chọn ô có dấu xanh`;
     else if (this.cursor) hint = `Đang ở ô ${this.cursor}`;
     return [`Lượt phe ${team}`, chess.isCheck() ? `Vua đang bị chiếu. ${hint}` : hint];
@@ -367,7 +465,9 @@ export class ChessGame {
       rows: rows.reverse(),
       promoting: !!this.promotion,
       canUndo: moves.length > (this.player === 'b' ? 1 : 0),
+      canHint: this.canPlay && !this.hinting,
       player: this.player,
+      level: this.level,
       over: this.chess.isGameOver(),
     });
   }
@@ -425,6 +525,11 @@ export class ChessGame {
     if (this.selected) {
       this.mark(this.selected, MARKER.square, PAINT.selected, 2.8);
       this.mark(this.selected, MARKER.frame, PAINT.move, 3.2);
+    }
+    if (this.hint) {
+      this.mark(this.hint.from, MARKER.frame, PAINT.hint, 3.2);
+      this.mark(this.hint.to, MARKER.square, PAINT.hint, 2.8);
+      this.mark(this.hint.to, MARKER.frame, PAINT.hintThrough, 3.3, 10);
     }
     for (const square of new Set(this.targets.map((move) => move.to))) {
       const captures = this.targets.some((move) => move.to === square && move.captured);

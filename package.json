@@ -1,0 +1,23 @@
+{
+  "name": "co-vua-dong-ho",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "npx http-server www -p 8080",
+    "test": "node --test \"test/*.test.mjs\"",
+    "sync": "cap sync android",
+    "android": "cap sync android && cap open android"
+  },
+  "dependencies": {
+    "@capacitor-community/admob": "^9.1.2",
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/app": "^9.0.3",
+    "@capacitor/core": "^9.2.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.1",
+    "http-server": "^14.1.1",
+    "playwright": "^1.63.0"
+  }
+}
