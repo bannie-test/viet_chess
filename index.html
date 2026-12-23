@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chơi cờ vua Đông Hồ</title>
+<link rel="stylesheet" href="vendor/fonts/fonts.css">
+<style>
+  :root {
+    --ground: #edb64b;
+    --ink: #3a1d10;
+    --son: #8f2415;
+    --paper: #fbf3dc;
+    --focus: #1c4a78;
+    /* one design pixel: the layout is drawn at 1920 x 1080 and scales with the window */
+    --u: clamp(0.72px, min(100vw / 1920, 100vh / 1080), 1.6px);
+    --display: Lalezar, 'Arial Black', sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    position: relative; overflow: hidden;
+    font-family: 'Be Vietnam Pro', Arial, sans-serif;
+    color: var(--ink); background: var(--ground);
+  }
+
+  #stage { position: absolute; left: calc(440 * var(--u)); right: 0; top: 0; bottom: 0; }
+  #stage img, #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #stage img { object-fit: contain; }
+  #stage canvas { visibility: hidden; }
+  body.ready #stage canvas { visibility: visible; }
+  body.ready #stage img { display: none; }
+
+  .panel {
+    position: absolute; left: calc(48 * var(--u)); top: calc(44 * var(--u)); bottom: calc(44 * var(--u));
+    width: calc(392 * var(--u));
+    display: flex; flex-direction: column; gap: calc(26 * var(--u));
+  }
+  .status { min-height: calc(148 * var(--u)); display: flex; flex-direction: column; gap: calc(10 * var(--u)); }
+  h1 { margin: 0; font: 400 calc(60 * var(--u))/1 var(--display); color: var(--son); }
+  .status p { margin: 0; font-size: calc(23 * var(--u)); line-height: 1.4; font-weight: 600; }
+  h2 { margin: 0; font-size: calc(21 * var(--u)); line-height: 1.3; font-weight: 600; }
+  .group { display: flex; flex-direction: column; gap: calc(10 * var(--u)); }
+  .buttons { display: flex; flex-wrap: wrap; gap: calc(10 * var(--u)); }
+  [hidden] { display: none !important; }
+
+  button {
+    min-height: max(44px, calc(52 * var(--u))); padding: calc(6 * var(--u)) calc(18 * var(--u));
+    border: calc(3 * var(--u)) solid var(--son); border-radius: calc(6 * var(--u));
+    font: 400 calc(25 * var(--u))/1.2 var(--display);
+    background: var(--paper); color: var(--son); cursor: pointer;
+  }
+  button[aria-pressed=true] { background: var(--son); color: var(--paper); }
+  button:hover { border-color: var(--ink); }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button:focus-visible, canvas:focus-visible, .moves:focus-visible { outline: 4px solid var(--focus); outline-offset: 3px; }
+  canvas:focus-visible { outline-offset: -6px; }
+
+  .history { flex: 1; min-height: 0; }
+  .moves {
+    flex: 1; min-height: 0; overflow-y: auto; padding: calc(8 * var(--u)) calc(18 * var(--u));
+    background: var(--paper); border: calc(3 * var(--u)) solid var(--son); border-radius: calc(6 * var(--u));
+    font-size: calc(22 * var(--u)); line-height: 1.7; font-weight: 500;
+  }
+  .moves div { display: grid; grid-template-columns: calc(52 * var(--u)) 1fr 1fr; font-variant-numeric: tabular-nums; }
+
+  /* phones and upright tablets: the board on top, the panel scrolls below it */
+  @media (max-width: 760px), (max-aspect-ratio: 1/1) {
+    :root { --u: 0.76px; }
+    body { display: flex; flex-direction: column; }
+    #stage { position: relative; left: 0; flex: none; height: min(82vw, 56vh); }
+    .panel {
+      position: static; flex: 1; min-height: 0; width: auto; overflow-y: auto;
+      padding: 12px 16px 20px; gap: 16px;
+    }
+    .panel > * { flex: none; }
+    .status { min-height: 84px; }
+    .moves { min-height: 120px; max-height: 220px; }
+  }
+  /* phones held sideways: too short for the whole panel, so let it scroll */
+  @media (max-height: 740px) and (min-aspect-ratio: 1/1) {
+    .panel { overflow-y: auto; top: 0; bottom: 0; left: 0; width: calc(440 * var(--u)); padding: 16px 12px 16px calc(48 * var(--u)); }
+    .panel > * { flex: none; }
+    .moves { min-height: 120px; max-height: 220px; }
+  }
+</style>
+<script type="importmap" data-cfasync="false">
+{
+  "imports": {
+    "three": "./vendor/three.module.min.js",
+    "three/addons/": "./vendor/addons/",
+    "chess.js": "./vendor/chess.js"
+  }
+}
+</script>
+</head>
+<body>
+<div id="stage">
+  <img src="ban-co.webp" alt="Bàn cờ Đông Hồ đã xếp đủ quân">
+  <canvas id="board" tabindex="0" role="application" aria-label="Bàn cờ 3D. Bấm quân rồi bấm ô, hoặc dùng phím mũi tên và Enter"></canvas>
+</div>
+
+<main class="panel">
+  <div class="status" role="status" aria-live="polite">
+    <h1 id="title">Cờ vua</h1>
+    <p id="note">Đang xếp quân</p>
+  </div>
+
+  <div class="group" id="promotion" role="group" aria-labelledby="promotionLabel" hidden>
+    <h2 id="promotionLabel">Phong cấp thành</h2>
+    <div class="buttons">
+      <button type="button" data-promote="q">Hậu</button>
+      <button type="button" data-promote="r">Xe</button>
+      <button type="button" data-promote="b">Tượng</button>
+      <button type="button" data-promote="n">Mã</button>
+    </div>
+  </div>
+
+  <div class="group" role="group" aria-labelledby="playerLabel">
+    <h2 id="playerLabel">Người chơi</h2>
+    <div class="buttons">
+      <button type="button" data-player="w" aria-pressed="true">Cầm Son</button>
+      <button type="button" data-player="b" aria-pressed="false">Cầm Chàm</button>
+      <button type="button" data-player="" aria-pressed="false">Hai người</button>
+    </div>
+  </div>
+
+  <div class="group" role="group" aria-labelledby="viewLabel">
+    <h2 id="viewLabel">Góc nhìn</h2>
+    <div class="buttons">
+      <button type="button" data-view="son" aria-pressed="true">Phía Son</button>
+      <button type="button" data-view="cham" aria-pressed="false">Phía Chàm</button>
+      <button type="button" data-view="tren" aria-pressed="false">Từ trên</button>
+    </div>
+  </div>
+
+  <div class="buttons">
+    <button type="button" id="undo" disabled>Lùi nước</button>
+    <button type="button" id="newGame">Ván mới</button>
+  </div>
+
+  <div class="group history">
+    <h2 id="movesLabel">Nước đi, mới nhất ở trên</h2>
+    <div class="moves" id="moves" tabindex="0" role="region" aria-labelledby="movesLabel"></div>
+  </div>
+</main>
+
+<script type="module" data-cfasync="false">
+const $ = (id) => document.getElementById(id);
+let game = null;
+let state = { ready: false, rows: [], over: false };
+
+// --- what the game reports ---
+function setText(el, text) {
+  if (el.textContent !== text) el.textContent = text; // leave unchanged text alone, so it is not read out again
+}
+function press(name, value) {
+  for (const b of document.querySelectorAll(`[data-${name}]`)) b.setAttribute('aria-pressed', b.dataset[name] === value);
+}
+function askNewGame(asking) {
+  $('newGame').dataset.asking = asking ? '1' : '';
+  setText($('newGame'), asking ? 'Bỏ ván này?' : 'Ván mới');
+}
+function show(next) {
+  state = next;
+  document.body.classList.toggle('ready', state.ready);
+  setText($('title'), state.title);
+  setText($('note'), state.note);
+  $('promotion').hidden = !state.promoting;
+  $('undo').disabled = !state.canUndo;
+  press('player', state.player || '');
+  askNewGame(false);
+  $('moves').replaceChildren(...state.rows.map(([n, first, second]) => {
+    const row = document.createElement('div');
+    for (const text of [n + '.', first, second]) row.append(Object.assign(document.createElement('span'), { textContent: text }));
+    return row;
+  }));
+}
+
+// --- controls ---
+const onClick = (name, run) => {
+  for (const b of document.querySelectorAll(`[data-${name}]`)) b.addEventListener('click', () => state.ready && run(b.dataset[name]));
+};
+onClick('promote', (type) => game.promote(type));
+onClick('player', (color) => {
+  if (color) press('view', color === 'w' ? 'son' : 'cham');
+  game.setPlayer(color || null);
+});
+onClick('view', (name) => { press('view', name); game.setView(name); });
+$('undo').addEventListener('click', () => state.ready && game.undo());
+$('newGame').addEventListener('click', () => {
+  if (!state.ready) return;
+  // a game in progress needs a second click to confirm
+  if (state.rows.length && !state.over && !$('newGame').dataset.asking) askNewGame(true);
+  else game.newGame();
+});
+
+try {
+  const { ChessGame } = await import('./game.js');
+  game = new ChessGame($('board'), { onChange: show, onDrag: () => press('view', null) });
+  window.game = game; // handy for the console and for scripts on the same page
+} catch (err) {
+  console.error(err);
+  setText($('note'), 'Máy này không mở được 3D nên chưa chơi được. Đang hiện ảnh tĩnh.');
+}
+</script>
+</body>
+</html>
