@@ -849,10 +849,10 @@ export class ChessGame {
   // ------------------------------------------------------------- UI state ---
   describe() {
     const { chess, result } = this;
-    if (this.cinema && this.cinema === this.mate) return ['Chiếu hết', 'Chạm vào bàn để bỏ qua'];
+    if (this.cinema && this.cinema === this.mate) return ['Chiếu hết', 'Chạm để bỏ qua'];
     if (this.cinema) {
       const { move } = [...this.actions].find(({ run }) => run === this.cinema);
-      return [`${PIECE_NAME[move.piece]} ăn ${PIECE_NAME[move.captured]}`, 'Chạm vào bàn để bỏ qua đòn đánh'];
+      return [`${PIECE_NAME[move.piece]} ăn ${PIECE_NAME[move.captured]}`, 'Chạm để bỏ qua'];
     }
     if (result) return [result.title, result.note];
     if (this.promotion) return ['Phong cấp', 'Chọn quân thay cho Tốt'];

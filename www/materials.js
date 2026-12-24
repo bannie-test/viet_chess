@@ -23,7 +23,7 @@ export function nameSides(material) {
 }
 
 const SIDE_OF = Object.fromEntries(Object.values(MATERIALS).flatMap(({ names }) => [[names.w, 'w'], [names.b, 'b']]));
-const ANY_SIDE = new RegExp(`(?<=\\p{L} )(${Object.keys(SIDE_OF).join('|')})(?!\\p{L})`, 'gu');
+const ANY_SIDE = new RegExp(`(?<!\\p{L})(${Object.keys(SIDE_OF).join('|')})(?!\\p{L})`, 'gu');
 
 // Lessons and finished games name the sides of one material; this gives them the names of the one in use.
 export const renameSides = (text) => text.replace(ANY_SIDE, (name) => TEAM_NAME[SIDE_OF[name]]);
