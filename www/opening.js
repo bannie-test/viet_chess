@@ -67,7 +67,7 @@ export class Opening {
     this.materials = choices('Chất liệu', Object.entries(MATERIALS).map(([key, { name }]) => [key, name]), (key) => this.chooseMaterial(key));
     this.materials.classList.add('materials');
     this.root.replaceChildren(make('div', { className: 'ground' }), make('div', { className: 'layout' },
-      make('h1', {}, make('span', { textContent: 'Cờ vua' }), make('span', { textContent: 'Đông Hồ' })),
+      make('h1', {}, make('span', { textContent: 'Cờ vua 3d' }), make('span', { textContent: 'Trang phục dân gian' })),
       king('w'), king('b'), this.drum, this.sides, this.materials));
   }
 

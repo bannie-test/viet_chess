@@ -181,19 +181,47 @@ async function bake([team, LOSS]) {
       position: write(Int16Array.from(position, (x) => Math.round(x * 40))), normal: write(normal), uv: write(uv), index: write(Uint16Array.from(index)),
     };
   };
+  // Faces and shoes are seen close by, and with too few triangles they look folded out of paper.
+  // Whole shapes that lie inside one of these boxes keep more: [lowest y, highest y, farthest x].
+  const FINE = { tot: [[268, 392, 64], [70, 132, 62], [124, 268, 124]], vua: [[290, 452, 64]], hau: [[335, 456, 64]] };
+  const split = (mesh, boxes) => {
+    if (!boxes) return [mesh];
+    const { position, attributes, index } = mesh;
+    const parent = Uint32Array.from({ length: position.length / 3 }, (_, i) => i);
+    const root = (i) => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+    for (let i = 0; i < index.length; i += 3) { parent[root(index[i])] = root(index[i + 1]); parent[root(index[i + 1])] = root(index[i + 2]); }
+    const reach = new Map();
+    for (let i = 0; i < parent.length; i++) {
+      const at = root(i), r = reach.get(at) ?? [Infinity, -Infinity, 0];
+      const y = position[i * 3 + 1];
+      reach.set(at, [Math.min(r[0], y), Math.max(r[1], y), Math.max(r[2], Math.abs(position[i * 3]))]);
+    }
+    const fine = new Set([...reach].filter(([, [min, max, side]]) => boxes.some(([a, b, c]) => min >= a && max <= b && side <= c)).map(([at]) => at));
+    const lists = [[], []];
+    for (let i = 0; i < index.length; i += 3) lists[fine.has(root(index[i])) ? 1 : 0].push(index[i], index[i + 1], index[i + 2]);
+    return lists.map((list) => ({ position, attributes, index: Uint32Array.from(list) }));
+  };
+  const reduceBoth = (mesh, boxes, care, error, ...rest) => {
+    const [coarse, fine] = split(mesh, boxes);
+    const a = reduce(coarse, 0.02, error, ...rest);
+    if (!fine?.index.length) return a;
+    const b = reduce(fine, 0.02, error * care, ...rest);
+    const n = a.position.length / 3;
+    return { position: a.position.concat(b.position), attributes: a.attributes.concat(b.attributes), index: a.index.concat(b.index.map((i) => i + n)) };
+  };
   const LOOK = [2, 2, 2, 250, 250, 30]; // how much bent light, stretched paint and skin edges matter
   const report = [];
   for (const [kind, { paint, ink, hull }] of Object.entries(kinds)) {
     // there is only one king, so it can keep the small beads on its crown
     const king = kind === 'vua';
-    const surface = reduce(join(paint), 0.02, LOSS[0] * (king ? 0.6 : 1), LOOK, king ? ['ErrorAbsolute'] : undefined);
-    const lines = reduce(join(ink), 0.02, +LOSS[1], [0, 0, 0, 0, 0, 0]);
+    const surface = reduceBoth(join(paint), FINE[kind], 0.3, LOSS[0] * (king ? 0.6 : 1), LOOK, king ? ['ErrorAbsolute'] : undefined);
+    const lines = reduceBoth(join(ink), FINE[kind], 0.45, +LOSS[1], [0, 0, 0, 0, 0, 0]);
     const n = surface.position.length / 3;
     const body = {
       position: surface.position.concat(lines.position), attributes: surface.attributes.concat(lines.attributes),
       index: surface.index.concat(lines.index.map((i) => i + n)),
     };
-    const outline = hull.length && !SON[team] ? reduce(join(hull), 0.02, +LOSS[2], [2, 2, 2, 0, 0, 0]) : null;
+    const outline = hull.length && !SON[team] ? reduceBoth(join(hull), FINE[kind], 0.4, +LOSS[2], [2, 2, 2, 0, 0, 0]) : null;
     header[kind] = { body: save(body, 127), outline: outline && save(outline, 63) };
     report.push(`${kind} ${surface.index.length / 3 | 0}+${lines.index.length / 3 | 0}+${outline ? outline.index.length / 3 | 0 : 0}`);
   }

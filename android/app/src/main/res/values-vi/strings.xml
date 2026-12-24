@@ -1,0 +1,6 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Cờ vua 3d - trang phục dân gian</string>
+    <!-- Tên dưới biểu tượng: ngắn để không bị cắt. -->
+    <string name="title_activity_main">Cờ vua 3d</string>
+</resources>

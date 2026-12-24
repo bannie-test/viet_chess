@@ -3,15 +3,15 @@
 export const MATERIALS = {
   dongho: {
     name: 'Đông Hồ', sides: { w: 'son', b: 'cham' }, names: { w: 'Son', b: 'Chàm' }, shadow: 0x3a1d10, lastMove: 0x35689a,
-    board: { ink: '#1d1714', frame: '#2a120d', trim: '#edb64b', dark: '#c98a35', light: '#f6e8c4', side: '#6e1a10', outline: 0x1d1714 },
+    board: { ink: '#1d1714', frame: '#2a120d', trim: '#b98a3c', label: '#fff3d6', dark: '#c98a35', light: '#f6e8c4', side: '#6e1a10', outline: 0x1d1714 },
   },
   gom: {
     name: 'Gốm', sides: { w: 'lam', b: 'nau' }, names: { w: 'Lam', b: 'Nâu' }, shadow: 0x24384a, lastMove: 0xd9912f,
-    board: { ink: '#1B3474', frame: '#1B3474', trim: '#F2F4EC', dark: '#9DBAD8', light: '#F2F4EC', side: '#14285C', outline: 0x0f1f49 },
+    board: { ink: '#1B3474', frame: '#1B3474', trim: '#8fa8d8', label: '#ffffff', dark: '#9DBAD8', light: '#F2F4EC', side: '#14285C', outline: 0x0f1f49 },
   },
   sonmai: {
     name: 'Sơn mài', sides: { w: 'do', b: 'den' }, names: { w: 'Đỏ', b: 'Đen' }, shadow: 0x3a2010, lastMove: 0x35689a,
-    board: { ink: '#1A0F0B', frame: '#1A1210', trim: '#D9A441', dark: '#9C5A2A', light: '#F1E6CB', side: '#1A1210', outline: 0x5e120e },
+    board: { ink: '#1A0F0B', frame: '#1A1210', trim: '#b98a3c', label: '#ffefc9', dark: '#9C5A2A', light: '#F1E6CB', side: '#1A1210', outline: 0x5e120e },
   },
 };
 

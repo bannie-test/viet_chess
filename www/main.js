@@ -11,7 +11,9 @@ import { createRoom, joinRoom } from './online.js';
 import { Opening } from './opening.js';
 import { DEFAULTS, loadSettings, renderSettings, store } from './settings.js';
 import { Sound } from './sound.js';
+import { FILE_NAME, writeMove } from './spoken.js';
 import { Trainer } from './trainer.js';
+import { VoiceMoves, findEars } from './voice.js';
 
 const $ = (id) => document.getElementById(id);
 const LEVEL_NAME = { de: 'Dễ', vua: 'Vừa', kho: 'Khó', ratkho: 'Rất khó' };
@@ -76,6 +78,7 @@ function showTrail() {
   const top = trail.at(-1);
   for (const id of SCREENS) $(id).hidden = id !== top;
   $('app').inert = !!top || !window.opening.revealed;
+  if (top) voice?.stop();
   runClock();
 }
 function open(id) {
@@ -133,20 +136,27 @@ function applySettings() {
   for (const el of document.querySelectorAll('[data-side]')) el.textContent = TEAM_NAME[el.dataset.side];
   for (const img of document.querySelectorAll('[data-board]')) if (!img.src.endsWith(`ban-co-${material}.webp`)) img.src = `ban-co-${material}.webp`;
   document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--ground').trim();
-  if (native) SystemBars.setStyle({ style: dark ? SystemBarsStyle.Dark : SystemBarsStyle.Light }).catch(() => {});
+  showBars();
   sound.volume = settings.volume / 100;
   ads.setMuted(!settings.volume);
   game?.configure(settings);
 }
 darkPhone.addEventListener('change', applySettings);
 
+// The opening screen is bright whatever the theme.
+function showBars() {
+  const bright = !window.opening?.revealed || document.documentElement.dataset.theme === 'sang';
+  if (native) SystemBars.setStyle({ style: bright ? SystemBarsStyle.Light : SystemBarsStyle.Dark }).catch(() => {});
+}
+
 function showSettings() {
-  renderSettings($('settingsList'), settings, (key, value) => {
+  renderSettings($('settingsList'), $('settingsIndex'), settings, (key, value) => {
     settings = { ...settings, [key]: value };
     store.write('settings', settings);
     applySettings();
     if (key === 'volume') sound.play('move');
-  });
+    if (key === 'voice') renderMic();
+  }, { voice: voiceGuide() });
 }
 $('resetSettings').addEventListener('click', () => {
   settings = { ...DEFAULTS };
@@ -186,6 +196,8 @@ function onChange(next) {
   $('promotion').hidden = !state.promoting;
   $('confirm').hidden = !state.confirming;
   if (state.confirming) setText($('confirmText'), state.note);
+  voice?.sync();
+  renderMic();
   $('seal').hidden = !state.stamp || $('result').open;
   setText($('sealNote'), state.stamp);
   renderSeats();
@@ -309,6 +321,7 @@ function tick() {
 document.addEventListener('visibilitychange', () => {
   runClock();
   if (!document.hidden) match?.refresh();
+  if (document.hidden) voice?.stop();
   if (document.hidden && !state.remote && state.mode === 'play' && state.ready && !state.result) saveGame();
 });
 
@@ -521,7 +534,7 @@ function renderRoom() {
 }
 
 $('roomShare').addEventListener('click', async () => {
-  const text = `Vào chơi cờ với tôi trong Cờ vua Đông Hồ. Chọn "Bạn bè, qua mạng" rồi nhập mã phòng ${match.view.code}`;
+  const text = `Vào chơi cờ với tôi trong Cờ vua 3d - trang phục dân gian. Chọn "Bạn bè, qua mạng" rồi nhập mã phòng ${match.view.code}`;
   try {
     if (navigator.share) { await navigator.share({ text }); return; }
     await navigator.clipboard.writeText(text);
@@ -665,6 +678,57 @@ $('resume').addEventListener('click', async () => {
   else if (match.view.status === 'waiting') open('room');
   else openMatch();
 });
+
+// ---------------------------------------------------------- moves by voice ---
+let voice = null; // exists once the board is ready, where speech can be recognised
+
+function renderMic() {
+  $('mic').hidden = !voice || !settings.voice || state.mode !== 'play' || clock.limited || !!state.result;
+  $('mic').disabled = !voice?.active && !game?.canPlay;
+  if ($('mic').hidden) voice?.stop();
+}
+
+function showVoice(view) {
+  const asking = !!voice?.asked;
+  $('mic').classList.toggle('listening', !!view?.listening);
+  $('mic').setAttribute('aria-pressed', String(!!view));
+  $('confirmEars').hidden = !asking || !view?.listening;
+  $('voice').hidden = !view || asking;
+  if (!view || asking) return;
+  $('voice').classList.toggle('listening', view.listening);
+  setText($('voiceText'), view.text);
+  setText($('voiceHeard'), view.heard ? `"${view.heard}"` : '');
+  $('voiceMoves').replaceChildren(...view.moves.map((move) => {
+    const button = make('button', { type: 'button', className: 'plain-button', textContent: writeMove(move) });
+    button.addEventListener('click', () => voice.pick(move));
+    return button;
+  }));
+}
+
+$('mic').addEventListener('click', async () => {
+  if (voice.active) { voice.stop(); return; }
+  if (!store.read('voiceAgreed')) {
+    const note = 'Lời bạn nói do dịch vụ nhận giọng nói của máy xử lý, thường là của Google, và có thể được gửi qua mạng. Game không thu và không lưu âm thanh.';
+    if (!await ask('Dùng micrô để đi quân?', note, 'Dùng micrô', 'Để sau')) return;
+    store.write('voiceAgreed', true);
+  }
+  sound.hush();
+  voice.start();
+});
+$('voiceClose').addEventListener('click', () => voice.stop());
+
+function voiceGuide() {
+  const row = (say, about) => make('li', {}, make('b', { textContent: say }), ` ${about}`);
+  return make('details', { className: 'guide' }, make('summary', { textContent: 'Cách nói' }), make('ul', {},
+    row('Mã F3', 'tên quân rồi tới ô đến'),
+    row('E2 E4', 'ô đi rồi tới ô đến'),
+    row('Tượng ăn C6', 'ăn quân'),
+    row('Mã B D2', 'thêm cột khi có hai quân cùng đi được'),
+    row('Nhập thành gần, nhập thành xa', ''),
+    row('E8 phong Hậu', 'phong cấp')),
+  make('p', { textContent: 'Chữ B, C, D, E, G nghe gần giống nhau. Nếu máy hay nghe nhầm, hãy gọi cột bằng tên, ví dụ "Mã Phúc ba":' }),
+  make('p', { className: 'names' }, ...Object.entries(FILE_NAME).map(([file, name]) => make('span', {}, make('b', { textContent: file.toUpperCase() }), name))));
+}
 
 // ------------------------------------------------------ lessons and puzzles ---
 let lessonView = {};
@@ -900,7 +964,7 @@ applySettings();
     },
     onSide: (side) => { setSide(side); if (trail.at(-1) === 'home') renderHome(); },
     onDrum: (late) => { if (settings.volume) sound.drum(late); },
-    onLeave: () => showTrail(),
+    onLeave: () => { showTrail(); showBars(); },
   });
 }
 const firstVisit = !store.read('introSeen') && !store.read('game');
@@ -936,6 +1000,11 @@ const gameReady = (async () => {
           const solved = store.read('puzzles') || {};
           store.write('puzzles', { ...solved, [index]: Math.max(stars, solved[index] || 0) });
         },
+      });
+      findEars(native ? registerPlugin('Voice') : null).then((ears) => {
+        if (!ears) return;
+        voice = new VoiceMoves(game, ears, { settings: () => settings, onView: showVoice });
+        renderMic();
       });
       window.game = game; // handy for the console and for scripts on the same page
     });

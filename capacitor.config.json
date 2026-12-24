@@ -1,6 +1,6 @@
 {
-  "appId": "vn.covuadongho.game",
-  "appName": "Cờ vua Đông Hồ",
+  "appId": "com.bannie.cosplayedchess",
+  "appName": "Cosplayed Chess",
   "webDir": "www",
   "backgroundColor": "#edb64b",
   "android": { "minWebViewVersion": 105 }

@@ -1,4 +1,4 @@
-package vn.covuadongho.game;
+package com.bannie.cosplayedchess;
 
 import android.os.Bundle;
 import androidx.activity.EdgeToEdge;
@@ -8,6 +8,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(VoicePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
     }

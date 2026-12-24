@@ -77,7 +77,7 @@ export function toPgn({ start, moves, player, winner, date, online }, levelName)
   const chess = new Chess(start);
   for (const move of moves) chess.move(move);
   const computer = online ? 'Doi thu' : `May (${levelName})`;
-  chess.setHeader('Event', 'Co vua Dong Ho');
+  chess.setHeader('Event', 'Cosplayed Chess');
   chess.setHeader('Date', new Date(date).toISOString().slice(0, 10).replaceAll('-', '.'));
   chess.setHeader('White', player === 'b' ? computer : player ? 'Nguoi choi' : 'Phe Son');
   chess.setHeader('Black', player === 'w' ? computer : player ? 'Nguoi choi' : 'Phe Cham');

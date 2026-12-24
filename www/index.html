@@ -3,9 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#edb64b">
+<meta name="theme-color" content="#17110e">
 <link rel="icon" href="icon.png">
-<title>Chơi cờ vua Đông Hồ</title>
+<title>Cờ vua 3d - trang phục dân gian</title>
+<meta name="author" content="Bannie">
+<meta name="description" content="Cosplayed Chess: cờ vua 3D với bộ quân mặc trang phục dân gian Việt Nam">
 <link rel="stylesheet" href="vendor/fonts/fonts.css">
 <link rel="stylesheet" href="style.css">
 <script type="importmap" data-cfasync="false">
@@ -35,6 +37,10 @@
   <symbol id="i-first" viewBox="0 0 24 24"><path d="M6 5v14M18 5l-7 7 7 7"/></symbol>
   <symbol id="i-next" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
   <symbol id="i-last" viewBox="0 0 24 24"><path d="M18 5v14M6 5l7 7-7 7"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/></symbol>
+  <symbol id="i-board" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM12 4v16M4 12h16"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="p-p" viewBox="0 0 20 22"><circle cx="10" cy="6" r="4"/><path d="M7.5 9.500h5c0 4 2.5 5 3.5 8.500H4c1-3.5 3.5-4.5 3.5-8.500zM3 19h14v3H3z"/></symbol>
   <symbol id="p-n" viewBox="0 0 20 22"><path d="M5 18c0-5 4-6 4-9l-4 2.500L3 9l5-6V1l3 1.500c5 1 6.5 6 6 15.500zM3 19h15v3H3z"/></symbol>
   <symbol id="p-b" viewBox="0 0 20 22"><circle cx="10" cy="2.2" r="1.8"/><path d="M10 4c3.5 2.5 5 5 5 7.5 0 3-1.5 4-1.5 6.500h-7C6.5 15.5 5 14.5 5 11.5 5 9 6.5 6.5 10 4zM3 19h14v3H3z"/></symbol>
@@ -64,8 +70,15 @@
     </div>
     <div class="ask" id="confirm" role="group" aria-labelledby="confirmText" hidden>
       <p id="confirmText"></p>
+      <p class="ears" id="confirmEars" hidden><svg aria-hidden="true"><use href="#i-mic"/></svg><span>Nói "Đúng" hoặc "Không"</span></p>
       <button type="button" class="solid-button" id="confirmYes">Đi</button>
       <button type="button" class="plain-button" id="confirmNo">Hủy</button>
+    </div>
+    <div class="ask" id="voice" role="group" aria-label="Đi quân bằng giọng nói" hidden>
+      <p class="ears"><svg aria-hidden="true"><use href="#i-mic"/></svg><span id="voiceText" role="status"></span></p>
+      <p id="voiceHeard"></p>
+      <div id="voiceMoves"></div>
+      <button type="button" class="icon-button" id="voiceClose" aria-label="Thôi nói"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
     <div class="ask" id="offer" role="group" aria-labelledby="offerText" hidden>
       <p id="offerText" role="status"></p>
@@ -81,6 +94,7 @@
       <div class="status" role="status" aria-live="polite">
         <h2 id="title">Cờ vua</h2>
         <p id="note">Đang xếp quân</p>
+        <button type="button" id="mic" aria-label="Đi quân bằng giọng nói" hidden><svg aria-hidden="true"><use href="#i-mic"/></svg></button>
       </div>
       <div class="moves" id="moves" role="group" aria-label="Các nước đã đi"></div>
       <div class="actions">
@@ -126,7 +140,7 @@
 <section class="screen" id="home" aria-label="Màn hình chính" hidden>
   <div class="home">
     <div class="banner">
-      <h1>Cờ vua<br>Đông Hồ</h1>
+      <h1>Cờ vua 3d<small>Trang phục dân gian</small></h1>
       <img class="cover" data-board alt="">
     </div>
     <div class="form">
@@ -202,13 +216,15 @@
 
 <section class="screen" id="settings" aria-labelledby="settingsTitle" hidden>
   <header><button type="button" class="icon-button" data-back aria-label="Quay lại"><svg aria-hidden="true"><use href="#i-back"/></svg></button><h1 id="settingsTitle">Cài đặt</h1></header>
+  <nav id="settingsIndex" aria-label="Các nhóm cài đặt"></nav>
   <div class="column">
-    <div id="settingsList" style="display: contents"></div>
+    <div id="settingsList"></div>
     <div class="links">
       <button type="button" id="resetSettings">Đặt lại mặc định</button>
       <a href="quyen-rieng-tu.html">Quyền riêng tư</a>
       <button type="button" id="adOptions" hidden>Tùy chọn quảng cáo</button>
     </div>
+    <p class="about"><b>Cờ vua 3d - trang phục dân gian</b><br>Cosplayed Chess, bản 1.0.0<br>Người làm: Bannie (solo dev)</p>
   </div>
 </section>
 

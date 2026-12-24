@@ -103,7 +103,7 @@ const NEAR_MATE = '6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1';
 describe('game', { concurrency: 3 }, () => {
   test('plays the computer and takes back, also while it is thinking', () => open({}, async ({ p, moves, note, idle, tap, inSync }) => {
     await tap('e2');
-    assert.equal(await note(), 'Tốt e2: chọn ô có dấu xanh');
+    assert.equal(await note(), 'Tốt E2: chọn ô có dấu xanh');
     await tap('e4');
     await p.waitForFunction(() => document.getElementById('note').textContent === 'Máy đang nghĩ');
     await idle();
@@ -151,7 +151,7 @@ describe('game', { concurrency: 3 }, () => {
   test('gives a legal hint without playing it', () => open({}, async ({ p, moves, note }) => {
     await p.click('#hint');
     await p.waitForFunction(() => game.hint, null, { timeout: 15000 });
-    assert.match(await note(), /^Gợi ý: (Tốt|Mã) [a-h][12] đến [a-h][34]$/);
+    assert.match(await note(), /^Gợi ý: (Tốt|Mã) [A-H][12] đến [A-H][34]$/);
     assert.equal((await moves()).length, 0);
   }));
 
@@ -248,12 +248,12 @@ describe('game', { concurrency: 3 }, () => {
   test('settings take effect and are remembered', () => open({ start: 'nguoi' }, async ({ p, go, tap, moves, load, inSync, ready }) => {
     await p.click('.bar [data-open=settings]');
     for (const key of ['confirm', 'autoQueen', 'flip', 'targets']) await p.click(`[data-setting=${key}]`);
-    await p.check('input[name=set-theme][value=toi]', { force: true });
+    await p.check('input[name=set-theme][value=sang]', { force: true });
     await p.check('input[name=set-material][value=gom]', { force: true });
     await p.check('input[name=set-speed][value=tat]', { force: true });
     await p.click('#settings [data-back]');
     await tap('e2', 'e4');
-    assert.equal(await p.textContent('#confirmText'), 'Tốt e2 đến e4?');
+    assert.equal(await p.textContent('#confirmText'), 'Tốt E2 đến E4?');
     assert.deepEqual(await moves(), []);
     await p.click('#confirmNo');
     assert.ok(!(await p.isVisible('#confirm')));
@@ -267,11 +267,11 @@ describe('game', { concurrency: 3 }, () => {
     assert.ok(await inSync());
     await p.reload();
     await ready();
-    assert.equal(await p.getAttribute('html', 'data-theme'), 'toi');
+    assert.equal(await p.getAttribute('html', 'data-theme'), 'sang');
     assert.equal(await p.evaluate(() => game.material), 'gom');
     await p.click('#home [data-open=settings]');
     await p.click('#resetSettings');
-    assert.equal(await p.getAttribute('html', 'data-theme'), 'sang');
+    assert.equal(await p.getAttribute('html', 'data-theme'), 'toi');
   }));
 
   test('can be played by keyboard, with reduced motion', () => open({ reducedMotion: 'reduce' }, async ({ p, moves, idle }) => {
@@ -631,6 +631,183 @@ describe('online', { concurrency: 2 }, () => {
       assert.deepEqual(await server.rpc('join_room', { code }), { error: 'not_found' });
     });
   });
+});
+
+// Stands in for the browser's speech recognition: say(...) is what the player says, with the recogniser's guesses.
+const speech = () => {
+  const heard = window.heard = { listening: 0, said: [] };
+  let ears = null;
+  window.SpeechRecognition = window.webkitSpeechRecognition = class {
+    start() {
+      if (window.micDenied) { queueMicrotask(() => { this.onerror({ error: 'not-allowed' }); this.onend(); }); return; }
+      if (ears) throw new Error('already listening');
+      ears = this;
+      heard.listening++;
+    }
+    abort() { if (ears !== this) return; ears = null; this.onerror({ error: 'aborted' }); this.onend(); }
+  };
+  window.say = (...guesses) => {
+    const last = ears;
+    if (!last) throw new Error('nobody listens');
+    ears = null;
+    last.onresult({ results: [Object.assign(guesses.map((transcript) => ({ transcript })), { isFinal: true })] });
+    last.onend();
+  };
+  window.listens = () => !!ears;
+};
+const withVoice = (options, play) => open({ init: speech, start: 'nguoi', ...options, store: { voiceAgreed: true, ...options.store } }, async (tools) => {
+  const { p } = tools;
+  await p.waitForSelector('#mic:not([hidden])');
+  const mic = async () => { await p.click('#mic'); await p.waitForFunction(() => listens()); };
+  // the answer comes a moment later, like from a real recogniser
+  const say = async (...guesses) => { await p.waitForFunction(() => listens()); await p.evaluate((list) => say(...list), guesses); await p.waitForTimeout(30); };
+  await play({ ...tools, mic, say, listens: () => p.evaluate(() => listens()), question: async () => (await p.isVisible('#confirm')) ? p.textContent('#confirmText') : null });
+});
+
+describe('voice', { concurrency: 3 }, () => {
+  test('asks before every move, and takes the answer by voice or by hand', () => withVoice({}, async ({ p, mic, say, moves, question, listens, inSync, note }) => {
+    await mic();
+    await say('mã ép ba');
+    assert.equal(await question(), 'Mã G1 đến F3?');
+    assert.deepEqual(await moves(), []);
+    await say('đúng');
+    assert.deepEqual(await moves(), ['Nf3']);
+    assert.equal(await question(), null);
+    assert.equal(await listens(), false);
+    await p.waitForFunction(() => game.canPlay);
+
+    await mic(); // a no, and then another move
+    await say('tốt e năm');
+    assert.equal(await question(), 'Tốt E7 đến E5?');
+    await say('không');
+    assert.equal(await question(), null);
+    assert.deepEqual(await moves(), ['Nf3']);
+    await say('mã ép sáu');
+    assert.equal(await question(), 'Mã G8 đến F6?');
+    await say('không, tốt a sáu'); // corrected at once
+    assert.deepEqual(await moves(), ['Nf3']);
+    if (await question() === null) await say('tốt a sáu');
+    assert.equal(await question(), 'Tốt A7 đến A6?');
+    await p.click('#confirmYes');
+    assert.deepEqual(await moves(), ['Nf3', 'a6']);
+    assert.equal(await listens(), false);
+    await p.waitForFunction(() => game.canPlay);
+
+    await mic();
+    await say('mã hát tám');
+    assert.equal(await question(), null); // no such move
+    await say('hôm nay trời đẹp quá');
+    assert.equal(await question(), null);
+    await say('mã e năm');
+    await say('ừm để xem'); // neither yes nor no: asked once more, never taken as a yes
+    assert.equal(await question(), 'Mã F3 đến E5?');
+    await say('cái gì');
+    assert.equal(await question(), 'Mã F3 đến E5?');
+    assert.equal(await listens(), false);
+    await p.click('#confirmNo');
+    assert.deepEqual(await moves(), ['Nf3', 'a6']);
+    assert.equal(await note(), 'Chọn một quân để đi');
+    assert.ok(await inSync());
+  }));
+
+  test('without questions, only what was heard clearly is played at once', () => withVoice({ store: { settings: { voiceConfirm: false, speed: 'tat' } } }, async ({ p, mic, say, moves, question, load, listens }) => {
+    await mic();
+    await say('mã g1 f3', 'mã g1 f3');
+    assert.deepEqual(await moves(), ['Nf3']);
+    await mic();
+    await say('tốt d5', 'tốt e5', 'tốt b5'); // the recogniser itself is not sure
+    assert.deepEqual(await moves(), ['Nf3']);
+    assert.ok(await p.isVisible('#voice') || await question());
+    await p.click('#mic');
+    assert.ok(!(await p.isVisible('#voice')) && await question() === null);
+
+    await load('4k3/8/8/8/8/8/8/1N2KN2 w - - 0 1'); // two knights can go to d2
+    await mic();
+    await say('mã d2');
+    assert.deepEqual(await p.$$eval('#voiceMoves button', (list) => list.map((b) => b.textContent)), ['Mã B1 đến D2', 'Mã F1 đến D2']);
+    assert.deepEqual(await moves(), []);
+    await p.click('#voiceMoves button:nth-child(2)');
+    assert.deepEqual(await moves(), ['Nfd2']);
+
+    await load('8/P6k/8/8/8/8/8/K7 w - - 0 1');
+    await mic();
+    await say('a7 a8');
+    assert.equal(await p.textContent('#voiceText'), 'Phong quân gì?');
+    await say('mã');
+    if (await question()) await say('đúng');
+    assert.deepEqual(await moves(), ['a8=N']);
+
+    await load('r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1');
+    await mic();
+    await say('nhập thành xa');
+    assert.deepEqual(await moves(), ['O-O-O']);
+    assert.equal(await listens(), false);
+  }));
+
+  test('a whole game by voice is exactly the game that was said', () => withVoice({ store: { settings: { voiceConfirm: false, speed: 'tat', attacks: false } } }, async ({ p, moves, inSync }) => {
+    const said = await p.evaluate(async () => {
+      const { PIECE_WORD, FILE_NAME } = await import('./spoken.js');
+      const until = async (ok) => { for (let i = 0; i < 400 && !ok(); i++) await new Promise((r) => setTimeout(r, 5)); if (!ok()) throw new Error('waited too long'); };
+      const square = (name, i) => (i % 2 ? FILE_NAME[name[0]] + ' ' + name[1] : name);
+      const list = [];
+      for (let i = 0; i < 70 && !game.result; i++) {
+        await until(() => game.canPlay);
+        const legal = game.chess.moves({ verbose: true });
+        const move = legal[(i * 7919 + 13) % legal.length];
+        const text = `${PIECE_WORD[move.piece]} ${square(move.from, i)} ${square(move.to, i)}${move.promotion ? ' phong ' + PIECE_WORD[move.promotion] : ''}`;
+        const before = game.chess.history().length;
+        document.getElementById('mic').click();
+        await until(() => listens());
+        say(text);
+        await until(() => game.chess.history().length > before || game.pending);
+        if (game.pending) { await until(() => listens()); say('đúng'); await until(() => game.chess.history().length > before); }
+        list.push(move.san);
+      }
+      return list;
+    });
+    assert.ok(said.length >= 20, `only ${said.length} moves`);
+    assert.deepEqual(await moves(), said);
+    assert.ok(await inSync());
+  }));
+
+  test('what was heard is dropped when the board has changed', () => withVoice({ store: { settings: { voiceConfirm: false, speed: 'tat' } } }, async ({ p, mic, say, go, moves, listens }) => {
+    await mic();
+    await go('e2e4'); // by hand meanwhile
+    assert.equal(await listens(), false);
+    assert.ok(!(await p.isVisible('#voice')));
+    await mic();
+    await p.click('#undo');
+    assert.equal(await listens(), false);
+    assert.deepEqual(await moves(), []);
+    await mic();
+    await p.click('.bar [data-open=settings]');
+    assert.equal(await listens(), false);
+    await p.click('[data-setting=voice]');
+    await p.click('#settings [data-back]');
+    assert.ok(!(await p.isVisible('#mic')));
+  }));
+
+  test('only in games without a clock, after agreeing, and explains a refused microphone', () => open({ init: speech, start: null }, async ({ p, choose }) => {
+    await choose('opponent', 'nguoi');
+    await choose('time', '5+0');
+    await p.click('#start');
+    await p.waitForTimeout(200);
+    assert.ok(!(await p.isVisible('#mic')));
+    await p.click('#leave');
+    await choose('time', '0+0');
+    await p.click('#start');
+    if (await p.isVisible('#questionYes')) await p.click('#questionYes'); // leaves the game begun before
+    await p.click('#mic');
+    await p.click('#questionNo');
+    assert.equal(await p.evaluate(() => listens()), false);
+    await p.evaluate(() => { window.micDenied = true; });
+    await p.click('#mic');
+    assert.match(await p.textContent('#questionNote'), /không lưu âm thanh/);
+    await p.click('#questionYes');
+    await p.waitForFunction(() => /chưa được dùng micrô/.test(document.getElementById('voiceText').textContent));
+    await p.click('#voiceClose');
+    assert.ok(!(await p.isVisible('#voice')));
+  }));
 });
 
 describe('ads', { concurrency: 3 }, () => {

@@ -12,10 +12,11 @@ import * as THREE from 'three';
 import { Chess } from './vendor/chess.js';
 import { SQUARE, createBoard } from './board.js';
 import { LEVELS, findBestMove, positionKey } from './engine.js';
+import { PIECE_WORD, writeMove } from './spoken.js';
 import { MATERIALS, TEAM_NAME } from './materials.js';
 import { KINDS, loadSide } from './models.js';
 
-export const PIECE_NAME = { k: 'Vua', q: 'Hậu', r: 'Xe', b: 'Tượng', n: 'Mã', p: 'Tốt' };
+export const PIECE_NAME = PIECE_WORD;
 const SAN_LETTER = { K: 'V', Q: 'H', R: 'X', B: 'T', N: 'M' };
 const SHADOW_RADIUS = { vua: 118, hau: 108, tuong: 122, ma: 122, xe: 116, tot: 100 };
 
@@ -262,7 +263,7 @@ export class ChessGame {
   drawBoard() {
     if (this.board) {
       this.scene.remove(this.board);
-      this.board.traverse(({ material }) => { material?.uniforms?.map?.value?.dispose(); material?.dispose(); });
+      this.board.traverse(({ material }) => { material?.uniforms?.map?.value?.dispose(); material?.map?.dispose(); material?.dispose(); });
     }
     this.board = createBoard({ material: this.material, coordinates: this.settings.coords });
     this.scene.add(this.board);
@@ -440,6 +441,21 @@ export class ChessGame {
     else { this.clearSelection(); this.update(); }
   }
 
+  // Shows a move and waits for confirm(). False when it cannot be made now.
+  propose({ from, to, promotion }) {
+    if (!this.canPlay) return false;
+    const targets = this.chess.moves({ square: from, verbose: true });
+    if (!targets.some((move) => move.to === to && move.promotion === promotion)) return false;
+    this.stopThinking();
+    this.clearSelection();
+    this.selected = from;
+    this.targets = targets;
+    this.pending = { from, to, promotion };
+    this.prepareAttacks(targets);
+    this.update();
+    return true;
+  }
+
   promote(type) {
     if (this.promotion) this.play({ from: this.promotion.from, to: this.promotion.to, promotion: type });
   }
@@ -573,7 +589,7 @@ export class ChessGame {
     if (!this.canPlay) return;
     if (!this.hint || square !== this.hint.from) this.stopThinking(); // keep a hint while it is followed
     const moves = square ? this.targets.filter((move) => move.to === square) : [];
-    const again = this.pending?.to === square; // a second tap on the square is a yes
+    if (square && this.pending?.to === square) { this.confirm(true); return; } // a second tap on the square is a yes
     this.promotion = null;
     this.pending = null;
     if (moves.length) {
@@ -582,7 +598,7 @@ export class ChessGame {
       const inGame = this.mode === 'play'; // exercises always ask for the piece, and never to confirm
       if (moves.length > 1 && !(inGame && this.settings.autoQueen)) {
         this.promotion = moves[0]; // one move per promotion piece: ask which
-      } else if (inGame && this.settings.confirm && !again) {
+      } else if (inGame && this.settings.confirm) {
         this.pending = request;
       } else {
         this.play(request);
@@ -856,13 +872,16 @@ export class ChessGame {
     }
     if (result) return [result.title, result.note];
     if (this.promotion) return ['Phong cấp', 'Chọn quân thay cho Tốt'];
-    if (this.pending) return ['Xác nhận', `${PIECE_NAME[chess.get(this.pending.from).type]} ${this.pending.from} đến ${this.pending.to}?`];
+    if (this.pending) {
+      const { from, to, promotion } = this.pending;
+      return ['Xác nhận', `${writeMove(this.targets.find((move) => move.from === from && move.to === to && move.promotion === promotion))}?`];
+    }
     let hint = 'Chọn một quân để đi';
     if (this.player && chess.turn() !== this.player) hint = this.remote ? 'Chờ đối thủ đi' : 'Máy đang nghĩ';
     else if (this.hinting) hint = 'Máy đang tính';
-    else if (this.hint) hint = `Gợi ý: ${PIECE_NAME[chess.get(this.hint.from).type]} ${this.hint.from} đến ${this.hint.to}`;
-    else if (this.selected) hint = `${PIECE_NAME[chess.get(this.selected).type]} ${this.selected}: ${this.settings.targets ? 'chọn ô có dấu xanh' : 'chọn ô để đến'}`;
-    else if (this.cursor) hint = `Đang ở ô ${this.cursor}`;
+    else if (this.hint) hint = `Gợi ý: ${PIECE_NAME[chess.get(this.hint.from).type]} ${this.hint.from.toUpperCase()} đến ${this.hint.to.toUpperCase()}`;
+    else if (this.selected) hint = `${PIECE_NAME[chess.get(this.selected).type]} ${this.selected.toUpperCase()}: ${this.settings.targets ? 'chọn ô có dấu xanh' : 'chọn ô để đến'}`;
+    else if (this.cursor) hint = `Đang ở ô ${this.cursor.toUpperCase()}`;
     return [`Lượt phe ${TEAM_NAME[chess.turn()]}`, chess.isCheck() ? `Vua đang bị chiếu. ${hint}` : hint];
   }
 
@@ -1081,6 +1100,7 @@ export class ChessGame {
       camera.position.x += Math.sin(now * 0.14) * shake * 0.6;
       camera.position.y += Math.cos(now * 0.173) * shake;
     }
+    this.board?.userData.face(yaw);
     this.renderer.render(this.scene, camera);
   }
 

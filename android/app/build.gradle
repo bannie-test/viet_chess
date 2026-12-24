@@ -15,10 +15,10 @@ if (keystoreFile.exists()) {
 }
 
 android {
-    namespace = "vn.covuadongho.game"
+    namespace = "com.bannie.cosplayedchess"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "vn.covuadongho.game"
+        applicationId "com.bannie.cosplayedchess"
         minSdkVersion rootProject.ext.minSdkVersion
         versionCode 1
         versionName "1.0.0"
