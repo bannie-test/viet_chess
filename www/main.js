@@ -679,6 +679,24 @@ $('resume').addEventListener('click', async () => {
   else openMatch();
 });
 
+// ------------------------------------------------------- the privacy policy ---
+// Shown in the game itself. The text is that of quyen-rieng-tu.html, which the store links to.
+$('toPrivacy').addEventListener('click', async (event) => {
+  event.preventDefault();
+  const { href } = event.currentTarget;
+  if (!$('privacyText').childElementCount) {
+    try {
+      const page = new DOMParser().parseFromString(await (await fetch(href)).text(), 'text/html').querySelector('main');
+      page.querySelectorAll('.back, h1').forEach((node) => node.remove());
+      page.querySelectorAll('a').forEach((link) => Object.assign(link, { target: '_blank', rel: 'noopener' }));
+      $('privacyText').replaceChildren(...page.children);
+    } catch { location.href = href; return; }
+  }
+  if (!$('privacy').open) $('privacy').showModal();
+  $('privacyText').scrollTop = 0;
+});
+$('privacyClose').addEventListener('click', () => $('privacy').close());
+
 // ---------------------------------------------------------- moves by voice ---
 let voice = null; // exists once the board is ready, where speech can be recognised
 

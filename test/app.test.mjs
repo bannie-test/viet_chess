@@ -491,6 +491,25 @@ function fakeAndroid({ consent, startedAgo = 0 }) {
   };
 }
 
+describe('privacy', () => {
+  test('the policy opens in the game, whole, and closes again', () => open({ ...PHONE, start: null }, async ({ p }) => {
+    await p.click('#home [data-open=settings]');
+    await p.click('#toPrivacy');
+    await p.waitForSelector('#privacy[open]');
+    assert.match(p.url(), /\/$/); // still in the game
+    const text = await p.textContent('#privacyText');
+    for (const part of ['BannieDev', 'Micrô và giọng nói', 'Quảng cáo', 'Trẻ em', 'Liên hệ']) assert.ok(text.includes(part), part);
+    assert.ok(!text.includes('['));
+    const fits = await p.evaluate(() => {
+      const box = document.getElementById('privacy').getBoundingClientRect(), text = document.getElementById('privacyText');
+      return box.top >= 0 && box.bottom <= innerHeight && text.scrollHeight > text.clientHeight && text.scrollWidth <= text.clientWidth;
+    });
+    assert.ok(fits);
+    await p.click('#privacyClose');
+    assert.ok(!(await p.isVisible('#privacy')));
+  }));
+});
+
 describe('online', { concurrency: 2 }, () => {
   let server;
   before(async () => { server = await startRoomServer(); });

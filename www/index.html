@@ -221,7 +221,7 @@
     <div id="settingsList"></div>
     <div class="links">
       <button type="button" id="resetSettings">Đặt lại mặc định</button>
-      <a href="quyen-rieng-tu.html">Quyền riêng tư</a>
+      <a href="quyen-rieng-tu.html" id="toPrivacy">Quyền riêng tư</a>
       <button type="button" id="adOptions" hidden>Tùy chọn quảng cáo</button>
     </div>
     <p class="about"><b>Cờ vua 3d - trang phục dân gian</b><br>Cosplayed Chess, bản 1.0.0<br>Người làm: Bannie (solo dev)</p>
@@ -260,6 +260,12 @@
     <button type="button" class="solid-button" id="questionYes"></button>
     <button type="button" class="plain-button" id="questionNo"></button>
   </div>
+</dialog>
+
+<dialog id="privacy" aria-labelledby="privacyTitle">
+  <h2 id="privacyTitle">Quyền riêng tư</h2>
+  <div id="privacyText" tabindex="0" role="region" aria-labelledby="privacyTitle"></div>
+  <button type="button" class="solid-button" id="privacyClose">Đóng</button>
 </dialog>
 
 <section id="opening" aria-label="Màn mở đầu" hidden></section>

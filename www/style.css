@@ -373,6 +373,15 @@ dialog::backdrop { background: rgb(10 6 4 / 0.62); }
 dialog h2 { font-size: 40px; }
 dialog p { margin: 8px 0 20px; font-weight: 600; }
 dialog .stack { display: grid; gap: 10px; }
+/* the privacy policy: its text scrolls, the button stays in view */
+#privacy { width: min(620px, calc(100% - 24px)); max-height: calc(100% - 32px - var(--top) - var(--bottom)); text-align: left; }
+#privacy[open] { display: flex; flex-direction: column; gap: 12px; }
+#privacy > h2 { font-size: 30px; }
+#privacyText { min-height: 0; overflow-y: auto; overscroll-behavior: contain; font-size: 15px; line-height: 1.55; }
+#privacyText h2 { margin: 18px 0 4px; font-size: 21px; }
+#privacyText p, #privacyText ul { margin: 0 0 10px; font-weight: 500; }
+#privacyText ul { padding-left: 20px; }
+#privacyText a { color: var(--son); overflow-wrap: anywhere; }
 #toast {
   position: fixed; left: 50%; bottom: calc(24px + var(--bottom)); transform: translateX(-50%); z-index: 9; max-width: calc(100vw - 32px);
   padding: 12px 18px; border-radius: 10px; background: #1d1714; color: #fbf3dc; font-weight: 600; text-align: center;
