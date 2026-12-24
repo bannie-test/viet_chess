@@ -34,7 +34,7 @@ export function quan(k,team,danh){ const P={song:1}; if(k==='hau'||danh) P.tayRi
   if(danh) KHOP[k]&&KHOP[k](o,J,team);
   return o; }
 /* ---- khớp mềm riêng cho quân ra đòn: dựng lại đoạn uốn khi tư thế đổi ---- */
-const mem=(cha,p,team,s,fn)=>{ const goc=new THREE.Group(); goc.position.set(-p[0],-p[1],-p[2]); cha.add(goc); let cu=null,key=''; const kho={},ai=DANG; return (id,...A)=>{ if(id===key) return; key=id; const b=new Builder(team,s); b.fc=kho.fc||(kho.fc=b.fc); if(kho.vt) b.vt=kho.vt; if(kho.nam) b.fistM=kho.nam; b.kho=kho; fn(b,...A); kho.vt=b.vt; kho.nam=b.fistM; const g=deco(b.done(),ai,team); g.traverse(m=>datNeo(m,[0,0,0])); if(cu){ goc.remove(cu); cu.traverse(m=>m.geometry&&m.geometry.dispose()); } cu=g; goc.add(g); }; };
+const mem=(cha,p,team,s,fn)=>{ const goc=new THREE.Group(); goc.position.set(-p[0],-p[1],-p[2]); cha.add(goc); let cu=null,key=''; const kho={},ai=DANG; return (id,...A)=>{ if(id===key) return; key=id; const b=new Builder(team,s); b.sam=ai==='tot'; b.fc=kho.fc||(kho.fc=b.fc); if(kho.vt) b.vt=kho.vt; if(kho.nam) b.fistM=kho.nam; b.kho=kho; fn(b,...A); kho.vt=b.vt; kho.nam=b.fistM; const g=deco(b.done(),ai,team); g.traverse(m=>datNeo(m,[0,0,0])); if(cu){ goc.remove(cu); cu.traverse(m=>m.geometry&&m.geometry.dispose()); } cu=g; goc.add(g); }; };
 const lerpL=(A,B,t)=>A.map((p,i)=>Array.isArray(p)?p.map((v,k)=>mx(v,B[i][k],t)):mx(p,B[i],t));
 const TOT0={h:[84,232,48],th:0,l:[[40,270,0],[70,248,4],[84,228,20],[84,226,38]],c:[[84.5,226,33],[84.5,227,42]]};
 const totT=(th,h)=>({h,th,l:[[40,270,0],[(40+h[0])/2+8,(270+h[1])/2+4,h[2]*.3],[h[0],h[1]+2,h[2]*.68],[h[0],h[1]-1,h[2]-14]],c:[[h[0],h[1]-1,h[2]-18],[h[0],h[1]-1,h[2]-8]]});

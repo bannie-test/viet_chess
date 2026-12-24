@@ -1,6 +1,6 @@
 import { THREE, Builder, TAU, ink, arc, poly, SP, onC, revolve, V3 } from './core.js';
 import { head, fist, limb } from './parts.js';
-export function buildTot(team='son',P0={}){ const b=new Builder(team,31),C=b.C; b.P=P0; b.lotus(100); b.seat(100); b.part('than',[0,78,0],()=>{
+export function buildTot(team='son',P0={}){ const b=new Builder(team,31),C=b.C; b.P=P0; b.sam=1; b.lotus(100); b.seat(100); b.part('than',[0,78,0],()=>{
   b.both(()=>{ b.ell([26,87,10],[19,12,29],b.F('K'),{hull:.6}); b.pipe([[24,92,-2],[23,120,0],[22,160,0]],[17,17,19],b.tex(512,256,(g,w,h)=>{ g.fillStyle=C.C; g.fillRect(0,0,w,h); for(const y of [.4,.62]) ink(g,[[0,h*y],[w*.5,h*(y-.05)],[w,h*y]],12,C.K); })); });
   const L=b.loft([[136,66,52],[141,67,53],[180,61,48],[230,52,41],[270,44,34],[284,34,28]],b.tex(2048,760,(g,w,h)=>{ g.fillStyle=C.M; g.fillRect(0,0,w,h); g.fillStyle=C.S; g.fillRect(0,h*.88,w,h*.12); ink(g,Array.from({length:50},(_,i)=>[i*w/49,h*.88]),16,C.K); for(const u of [.5,.002,.998]) ink(g,[[w*u,h*.08],[w*u+4,h*.5],[w*u,h*.98]],16,C.K); for(const y of [.36,.52,.68]) ink(g,[[w*.485,h*y],[w*.515,h*y]],13,C.K); for(const u of [.2,.32,.68,.8]) ink(g,[[w*u,h*.6],[w*u,h*.84]],12,C.K); }),{capMat:b.F('K')});
   // giáo (đứng trước vành nón)
@@ -15,7 +15,7 @@ export function buildTot(team='son',P0={}){ const b=new Builder(team,31),C=b.C; 
   });
   // khăn cổ
   b.loft([[250,44,36],[258,50,43],[272,48,42],[283,36,33],[287,28,27]],b.F('A'),{n:3}); for(const [d,r] of [['M196 342 L184 374 L199 366 L204 344 Z',.1],['M200 342 L214 376 L222 362 L208 340 Z',-.1]]) b.at([0,-2,44],[-.12,0,0],()=>b.slab(d,6,b.F('A'),{hull:.9}));
-  head(b,0,328,1.06,{hair:{top:-38}});
+  head(b,0,328,1.06,{linh:1,hair:{top:-38}});
   // quai nón
   b.part('non',[0,400,0],()=>{
   b.both(()=>b.line([[50,362,4],[47,322,15],[33,292,28],[11,278,38]],1.7));

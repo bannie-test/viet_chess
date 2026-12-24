@@ -185,7 +185,7 @@ export class Builder{
   ring(r,h,w=2){ this.line(Array.from({length:40},(_,i)=>onC(r+.2,i/40*TAU,h+wob(Math.sin(i/40*TAU)*6,h)*.7)),w,true); }
   flat(f,w=512,h=128){ return this.fc[f]||(this.fc[f]=paint(tex(w,h,g=>{ g.fillStyle=f; g.fillRect(0,0,w,h); },{nho:1}))); }
   F(k){ return this.flat(this.C[k]); }
-  get mda(){ return DA[this.team]||this.C.C; }
+  get mda(){ return DA[this.team]?(this.sam?'#EDBD8C':DA[this.team]):this.C.C; } // sam: da sạm nắng của lính
   da(){ const k='da'; return this.fc[k]||(this.fc[k]=paintDa(tex(256,64,g=>{ g.fillStyle=this.mda; g.fillRect(0,0,256,64); },{grain:.15}))); }
   tex(w,h,draw,o,side){ return paint(tex(w,h,draw,o),side); }
   // khối bao quanh trục đứng: [cao độ, bán kính ngang, bán kính sâu, lệch x, lệch z]
