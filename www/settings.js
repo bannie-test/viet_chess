@@ -1,5 +1,7 @@
 // The settings: what they are, how they read on screen, and where they are kept.
 
+import { VOICE } from './config.js';
+import { language, t } from './i18n.js';
 import { MATERIALS } from './materials.js';
 
 export const store = {
@@ -8,7 +10,7 @@ export const store = {
   remove(key) { try { localStorage.removeItem(key); } catch { /* storage is off */ } },
 };
 
-// A setting without choices is on or off; one with `range` is a slider from 0 to 100.
+// The texts are translated when they are shown. A setting without choices is on or off; one with `range` is a slider from 0 to 100.
 export const SETTINGS = [
   {
     id: 'moves', title: 'Đi quân', icon: 'p-n',
@@ -19,7 +21,7 @@ export const SETTINGS = [
       { key: 'lastMove', label: 'Tô nước vừa đi', value: true },
     ],
   },
-  {
+  VOICE.enabled && {
     id: 'voice', title: 'Giọng nói', icon: 'i-mic',
     items: [
       { key: 'voice', label: 'Đi quân bằng giọng nói', help: 'Có nút micrô ở ván không bấm giờ', value: true },
@@ -44,6 +46,7 @@ export const SETTINGS = [
   {
     id: 'look', title: 'Giao diện', icon: 'i-eye',
     items: [
+      { key: 'lang', label: 'Ngôn ngữ', help: 'Đổi chữ trong game', value: 'may', choices: { may: 'Theo máy', vi: 'Tiếng Việt', en: 'English' } },
       { key: 'theme', label: 'Nền', value: 'toi', choices: { toi: 'Tối', sang: 'Sáng', may: 'Theo máy' } },
     ],
   },
@@ -58,7 +61,7 @@ export const SETTINGS = [
       { key: 'vibrate', label: 'Rung khi đi quân', help: 'Chỉ trên máy có hỗ trợ rung', value: true },
     ],
   },
-];
+].filter(Boolean);
 
 const ITEMS = SETTINGS.flatMap((group) => group.items);
 export const DEFAULTS = Object.fromEntries(ITEMS.map(({ key, value }) => [key, value]));
@@ -99,20 +102,20 @@ export function renderSettings(container, index, settings, onChange, notes = {})
   };
   const control = (item) => {
     const { key, label, help, choices, range, pictures } = item;
-    const words = el('span', { className: 'words' }, el('b', { textContent: label }));
-    if (help) words.append(el('small', { textContent: help }));
+    const words = el('span', { className: 'words' }, el('b', { textContent: t(label) }));
+    if (help) words.append(el('small', { textContent: t(help) }));
     if (choices) {
       const options = Object.entries(choices).map(([value, name]) => {
         const input = el('input', { type: 'radio', name: `set-${key}`, value, checked: settings[key] === value });
         input.addEventListener('change', () => change(key, value));
         const option = el('label', {}, input);
         if (pictures) option.append(el('img', { src: `ban-co-${value}.webp`, alt: '' }));
-        option.append(el('span', { textContent: name }));
+        option.append(el('span', { textContent: t(name) }));
         return option;
       });
       const group = el('div', { className: pictures ? 'pictures' : 'segments' }, ...options);
       group.setAttribute('role', 'radiogroup');
-      group.setAttribute('aria-label', label);
+      group.setAttribute('aria-label', t(label));
       return el('div', { className: 'setting wide' }, words, group);
     }
     const input = range
@@ -128,7 +131,8 @@ export function renderSettings(container, index, settings, onChange, notes = {})
     input.addEventListener(range ? 'input' : 'change', () => change(key, range ? Number(input.value) : input.checked));
     return row;
   };
-  container.replaceChildren(...SETTINGS.map(({ id, title, icon: picture, items }) => {
+  const groups = SETTINGS.filter(({ id }) => id !== 'voice' || language() === 'vi');
+  container.replaceChildren(...groups.map(({ id, title, icon: picture, items }) => {
     const card = el('div', { className: 'card' }, ...items.map((item) => {
       const row = control(item);
       if (item.needs) row.classList.toggle('off', !settings[item.needs]);
@@ -136,10 +140,10 @@ export function renderSettings(container, index, settings, onChange, notes = {})
       return row;
     }));
     if (notes[id]) card.append(notes[id]);
-    return el('section', { id: `set-${id}` }, el('h2', {}, icon(picture), title), card);
+    return el('section', { id: `set-${id}` }, el('h2', {}, icon(picture), t(title)), card);
   }));
-  index.replaceChildren(...SETTINGS.map(({ id, title, icon: picture }) => {
-    const button = el('button', { type: 'button' }, icon(picture), title);
+  index.replaceChildren(...groups.map(({ id, title, icon: picture }) => {
+    const button = el('button', { type: 'button' }, icon(picture), t(title));
     button.addEventListener('click', () => document.getElementById(`set-${id}`).scrollIntoView({ behavior: 'smooth', block: 'start' }));
     return button;
   }));

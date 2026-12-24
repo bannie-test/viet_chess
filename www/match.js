@@ -3,7 +3,7 @@
 
 import { Room } from './online.js';
 import { canMate } from './clock.js';
-import { TEAM_NAME } from './materials.js';
+import { SIDE } from './materials.js';
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const other = (side) => (side === 'w' ? 'b' : 'w');
@@ -94,15 +94,15 @@ export class Match {
     const { reason, winner, you } = this.view;
     const { game } = this;
     const loser = winner && other(winner);
-    const wins = winner && `Phe ${TEAM_NAME[winner]} thắng`;
+    const wins = winner && `Phe ${SIDE[winner]} thắng`;
     if (reason === 'resign') game.finish({ title: winner === you ? 'Đối thủ đầu hàng' : 'Đầu hàng', note: wins, winner });
-    else if (reason === 'left') game.finish({ title: 'Bỏ ván', note: `Phe ${TEAM_NAME[loser]} rời ván, phe ${TEAM_NAME[winner]} thắng`, winner });
+    else if (reason === 'left') game.finish({ title: 'Bỏ ván', note: `Phe ${SIDE[loser]} rời ván, phe ${SIDE[winner]} thắng`, winner });
     else if (reason === 'agreed') game.finish({ title: 'Hòa cờ', note: 'Hai bên đồng ý hòa', winner: null });
     else if (reason === 'abort') game.finish({ title: 'Đã hủy ván', note: 'Ván dừng trước khi hai bên cùng đi, không tính thắng thua', winner: null });
     else if (reason === 'time') {
       game.finish(canMate(game.chess, winner)
         ? { title: 'Hết giờ', note: wins, winner }
-        : { title: 'Hòa cờ', note: `Phe ${TEAM_NAME[loser]} hết giờ, bên kia không đủ quân để thắng`, winner: null });
+        : { title: 'Hòa cờ', note: `Phe ${SIDE[loser]} hết giờ, bên kia không đủ quân để thắng`, winner: null });
     } else this.stop(); // a mate or draw that is not on the board
   }
 

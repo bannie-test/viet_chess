@@ -1,3 +1,9 @@
+// Đi quân bằng giọng nói đang ẩn. Muốn bật lại: đổi thành true, đăng ký VoicePlugin trong MainActivity.java,
+// thêm vào AndroidManifest.xml quyền RECORD_AUDIO cùng hai <queries> android.speech.RecognitionService và
+// android.intent.action.TTS_SERVICE, rồi viết lại phần micrô trong hai trang chính sách quyền riêng tư.
+// Tính năng này chỉ hiểu tiếng Việt.
+export const VOICE = { enabled: false };
+
 // Cấu hình quảng cáo. Mặc định là mã THỬ NGHIỆM của Google: hiện quảng cáo mẫu, không sinh tiền.
 // Trước khi phát hành, thay hai mã dưới bằng mã đơn vị quảng cáo của bạn trên AdMob, và thay
 // admob_app_id trong android/app/src/main/res/values/strings.xml.

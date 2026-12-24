@@ -1,7 +1,7 @@
 # Cờ vua 3d - trang phục dân gian (Cosplayed Chess)
 
 Cờ vua 3D với bộ quân mặc trang phục dân gian Việt Nam, trên ba chất liệu: Đông Hồ, Gốm và Sơn mài.
-Chơi với máy, hai người trên một máy, hoặc với bạn bè qua mã phòng. Có bài học, câu đố, xem lại ván và đi quân bằng giọng nói.
+Chơi với máy, hai người trên một máy, hoặc với bạn bè qua mã phòng. Có bài học, câu đố và xem lại ván. Chữ trong game có tiếng Việt và tiếng Anh, mặc định theo ngôn ngữ của máy.
 
 Người làm: **Bannie** (solo dev).
 
@@ -38,13 +38,15 @@ npm run android
 | `www/engine.js` | Máy chơi cờ |
 | `www/attack.js`, `www/art/` | Hình quân cờ và đòn đánh |
 | `www/models/` | Bản nhẹ của quân cờ dùng trên bàn, tạo từ `www/art/` bằng `npm run bake` |
-| `www/spoken.js` | Hiểu một nước đi được nói bằng tiếng Việt |
-| `www/voice.js` | Micrô và phần hỏi đáp quanh một nước đi |
+| `www/i18n.js`, `www/english.js` | Ngôn ngữ của game và bản dịch tiếng Anh |
+| `www/spoken.js`, `www/voice.js` | Đi quân bằng giọng nói, đang ẩn (`VOICE` trong `www/config.js`) |
 | `www/settings.js` | Các mục cài đặt |
-| `www/rooms.js`, `supabase/` | Chơi qua mã phòng |
+| `www/online.js`, `supabase/` | Chơi qua mã phòng |
 | `www/ads.js` | Quảng cáo AdMob |
-| `android/` | Bản Android (Capacitor), có `VoicePlugin.java` để nghe và đọc tiếng Việt |
+| `android/` | Bản Android (Capacitor) |
 | `docs/` | Tài liệu thiết kế trò chơi |
+
+Thêm hay sửa chữ trong game: viết tiếng Việt ngay chỗ dùng trong `t('…')`, rồi thêm bản tiếng Anh vào `www/english.js`. `npm test` báo chữ nào còn thiếu bản dịch.
 
 Sau khi sửa hình trong `www/art/`, chạy lại:
 

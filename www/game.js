@@ -12,12 +12,10 @@ import * as THREE from 'three';
 import { Chess } from './vendor/chess.js';
 import { SQUARE, createBoard } from './board.js';
 import { LEVELS, findBestMove, positionKey } from './engine.js';
-import { PIECE_WORD, writeMove } from './spoken.js';
-import { MATERIALS, TEAM_NAME } from './materials.js';
+import { localSan, moveText, pieceName, t } from './i18n.js';
+import { MATERIALS, SIDE, TEAM_NAME, tellResult } from './materials.js';
 import { KINDS, loadSide } from './models.js';
 
-export const PIECE_NAME = PIECE_WORD;
-const SAN_LETTER = { K: 'V', Q: 'H', R: 'X', B: 'T', N: 'M' };
 const SHADOW_RADIUS = { vua: 118, hau: 108, tuong: 122, ma: 122, xe: 116, tot: 100 };
 
 const TOP_DOWN = 1.5605; // just short of 90°, so "up" stays defined
@@ -32,7 +30,6 @@ const ATTACK_RATE = { cham: 0.8, vua: 1, nhanh: 1.5 }; // how fast attacks at fu
 
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const opponent = (color) => (color === 'w' ? 'b' : 'w');
-export const localSan = (san) => san.replace(/[KQRBN]/g, (letter) => SAN_LETTER[letter]);
 const squareCenter = (square) => [
   (square.charCodeAt(0) - 97 - 3.5) * SQUARE,
   (3.5 - (Number(square[1]) - 1)) * SQUARE,
@@ -560,8 +557,8 @@ export class ChessGame {
     if (this.ended) return this.ended;
     const { chess } = this;
     if (this.mode === 'exercise' || !chess.isGameOver()) return null;
-    const team = TEAM_NAME[chess.turn()], winner = opponent(chess.turn());
-    if (chess.isCheckmate()) return { title: 'Chiếu hết', note: `Phe ${TEAM_NAME[winner]} thắng`, winner };
+    const team = SIDE[chess.turn()], winner = opponent(chess.turn());
+    if (chess.isCheckmate()) return { title: 'Chiếu hết', note: `Phe ${SIDE[winner]} thắng`, winner };
     let note = '50 nước không ăn quân, không đi Tốt';
     if (chess.isStalemate()) note = `Phe ${team} hết nước đi`;
     else if (chess.isInsufficientMaterial()) note = 'Hai bên không còn đủ quân để thắng';
@@ -865,24 +862,25 @@ export class ChessGame {
   // ------------------------------------------------------------- UI state ---
   describe() {
     const { chess, result } = this;
-    if (this.cinema && this.cinema === this.mate) return ['Chiếu hết', 'Chạm để bỏ qua'];
+    if (this.cinema && this.cinema === this.mate) return [t('Chiếu hết'), t('Chạm để bỏ qua')];
     if (this.cinema) {
       const { move } = [...this.actions].find(({ run }) => run === this.cinema);
-      return [`${PIECE_NAME[move.piece]} ăn ${PIECE_NAME[move.captured]}`, 'Chạm để bỏ qua'];
+      return [t('{piece} ăn {captured}', { piece: pieceName(move.piece), captured: pieceName(move.captured, true) }), t('Chạm để bỏ qua')];
     }
-    if (result) return [result.title, result.note];
-    if (this.promotion) return ['Phong cấp', 'Chọn quân thay cho Tốt'];
+    if (result) return [tellResult(result.title), tellResult(result.note)];
+    if (this.promotion) return [t('Phong cấp'), t('Chọn quân thay cho Tốt')];
     if (this.pending) {
       const { from, to, promotion } = this.pending;
-      return ['Xác nhận', `${writeMove(this.targets.find((move) => move.from === from && move.to === to && move.promotion === promotion))}?`];
+      return [t('Xác nhận'), `${moveText(this.targets.find((move) => move.from === from && move.to === to && move.promotion === promotion))}?`];
     }
-    let hint = 'Chọn một quân để đi';
-    if (this.player && chess.turn() !== this.player) hint = this.remote ? 'Chờ đối thủ đi' : 'Máy đang nghĩ';
-    else if (this.hinting) hint = 'Máy đang tính';
-    else if (this.hint) hint = `Gợi ý: ${PIECE_NAME[chess.get(this.hint.from).type]} ${this.hint.from.toUpperCase()} đến ${this.hint.to.toUpperCase()}`;
-    else if (this.selected) hint = `${PIECE_NAME[chess.get(this.selected).type]} ${this.selected.toUpperCase()}: ${this.settings.targets ? 'chọn ô có dấu xanh' : 'chọn ô để đến'}`;
-    else if (this.cursor) hint = `Đang ở ô ${this.cursor.toUpperCase()}`;
-    return [`Lượt phe ${TEAM_NAME[chess.turn()]}`, chess.isCheck() ? `Vua đang bị chiếu. ${hint}` : hint];
+    const piece = (square) => pieceName(chess.get(square).type);
+    let hint = t('Chọn một quân để đi');
+    if (this.player && chess.turn() !== this.player) hint = t(this.remote ? 'Chờ đối thủ đi' : 'Máy đang nghĩ');
+    else if (this.hinting) hint = t('Máy đang tính');
+    else if (this.hint) hint = t('Gợi ý: {piece} {from} đến {to}', { piece: piece(this.hint.from), from: this.hint.from.toUpperCase(), to: this.hint.to.toUpperCase() });
+    else if (this.selected) hint = t(this.settings.targets ? '{piece} {square}: chọn ô có dấu xanh' : '{piece} {square}: chọn ô để đến', { piece: piece(this.selected), square: this.selected.toUpperCase() });
+    else if (this.cursor) hint = t('Đang ở ô {square}', { square: this.cursor.toUpperCase() });
+    return [t('Lượt phe {side}', { side: TEAM_NAME[chess.turn()] }), chess.isCheck() ? t('Vua đang bị chiếu. {hint}', { hint }) : hint];
   }
 
   notify() {
@@ -909,7 +907,7 @@ export class ChessGame {
       player: this.player,
       level: this.level,
       result: this.moving ? null : this.result,
-      stamp: this.mate?.stamped ? this.result?.note ?? '' : '', // for the seal over the checkmate scene
+      stamp: this.mate?.stamped ? tellResult(this.result?.note ?? '') : '', // for the seal over the checkmate scene
     });
   }
 

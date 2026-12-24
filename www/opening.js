@@ -1,6 +1,7 @@
 // The opening screen: two kings, their flags and a drum. It shows once, when the app starts;
 // beating the drum leads into the game.
 
+import { t } from './i18n.js';
 import { MATERIALS } from './materials.js';
 
 const DRUM_MS = 1300, LEAVE_MS = 640;
@@ -46,7 +47,7 @@ export class Opening {
     this.drum = make('button', { type: 'button', className: 'drum' },
       make('span', { className: 'skin' }, ...layers()),
       make('span', { className: 'ring' }), make('span', { className: 'ring r2' }), make('span', { className: 'ring r3' }),
-      make('span', { className: 'word', textContent: 'Vào chơi' }),
+      make('span', { className: 'word', textContent: t('Vào chơi') }),
       make('span', { className: 'hand' }, make('img', { className: 'stick', alt: '' })),
       make('span', { className: 'hand mirrored' }, make('img', { className: 'stick', alt: '' })));
     this.drum.addEventListener('click', () => this.beat());
@@ -62,12 +63,12 @@ export class Opening {
       group.setAttribute('aria-label', label);
       return group;
     };
-    this.sides = choices('Chọn phe', [['w', ''], [null, 'Hai người'], ['b', '']], (side) => this.chooseSide(side));
+    this.sides = choices(t('Chọn phe'), [['w', ''], [null, t('Hai người')], ['b', '']], (side) => this.chooseSide(side));
     this.sides.classList.add('sides');
-    this.materials = choices('Chất liệu', Object.entries(MATERIALS).map(([key, { name }]) => [key, name]), (key) => this.chooseMaterial(key));
+    this.materials = choices(t('Chất liệu'), Object.entries(MATERIALS).map(([key, { name }]) => [key, t(name)]), (key) => this.chooseMaterial(key));
     this.materials.classList.add('materials');
     this.root.replaceChildren(make('div', { className: 'ground' }), make('div', { className: 'layout' },
-      make('h1', {}, make('span', { textContent: 'Cờ vua 3d' }), make('span', { textContent: 'Trang phục dân gian' })),
+      make('h1', {}, make('span', { textContent: t('Cờ vua 3d') }), make('span', { textContent: t('Trang phục dân gian') })),
       king('w'), king('b'), this.drum, this.sides, this.materials));
   }
 
@@ -91,7 +92,7 @@ export class Opening {
     const { names } = MATERIALS[this.material];
     for (const button of this.sides.children) {
       const { value } = button.dataset;
-      if (value !== 'null') button.textContent = `Cầm ${names[value]}`;
+      if (value !== 'null') button.textContent = t('Cầm {side}', { side: t(names[value]) });
       button.setAttribute('aria-pressed', String(value === String(this.side)));
     }
     for (const button of this.materials.children) button.setAttribute('aria-pressed', String(button.dataset.value === this.material));

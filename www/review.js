@@ -1,5 +1,6 @@
 // Looks back over a finished game: how good was each move, and what would have been better?
 
+import { t } from './i18n.js';
 import { Chess } from './vendor/chess.js';
 
 const SEARCH = { ms: 350, maxDepth: 4, noise: 0 };
@@ -73,14 +74,14 @@ export async function analyse({ start, moves }, { onProgress = () => {}, signal 
   }
 }
 
-export function toPgn({ start, moves, player, winner, date, online }, levelName) {
+export function toPgn({ start, moves, player, winner, date, online }, level) {
   const chess = new Chess(start);
   for (const move of moves) chess.move(move);
-  const computer = online ? 'Doi thu' : `May (${levelName})`;
+  const computer = online ? t('Doi thu') : t('May ({level})', { level });
   chess.setHeader('Event', 'Cosplayed Chess');
   chess.setHeader('Date', new Date(date).toISOString().slice(0, 10).replaceAll('-', '.'));
-  chess.setHeader('White', player === 'b' ? computer : player ? 'Nguoi choi' : 'Phe Son');
-  chess.setHeader('Black', player === 'w' ? computer : player ? 'Nguoi choi' : 'Phe Cham');
+  chess.setHeader('White', player === 'b' ? computer : t(player ? 'Nguoi choi' : 'Phe Son'));
+  chess.setHeader('Black', player === 'w' ? computer : t(player ? 'Nguoi choi' : 'Phe Cham'));
   const result = winner === 'w' ? '1-0' : winner === 'b' ? '0-1' : '1/2-1/2';
   chess.setHeader('Result', result);
   const pgn = chess.pgn();

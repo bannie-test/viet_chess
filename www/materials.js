@@ -1,5 +1,7 @@
 // The three sets of pieces and boards, and the names of their two sides.
 
+import { resultText, t } from './i18n.js';
+
 export const MATERIALS = {
   dongho: {
     name: 'Đông Hồ', sides: { w: 'son', b: 'cham' }, names: { w: 'Son', b: 'Chàm' }, shadow: 0x3a1d10, lastMove: 0x35689a,
@@ -15,15 +17,23 @@ export const MATERIALS = {
   },
 };
 
-// The names of the sides in the material in use.
+// How finished games and lessons name the sides; tell() turns it into what is on the board.
+export const SIDE = MATERIALS.dongho.names;
+
+// The names of the sides in the material and the language in use.
 export const TEAM_NAME = { ...MATERIALS.dongho.names };
 
 export function nameSides(material) {
-  Object.assign(TEAM_NAME, MATERIALS[material].names);
+  const { w, b } = MATERIALS[material].names;
+  Object.assign(TEAM_NAME, { w: t(w), b: t(b) });
 }
 
 const SIDE_OF = Object.fromEntries(Object.values(MATERIALS).flatMap(({ names }) => [[names.w, 'w'], [names.b, 'b']]));
 const ANY_SIDE = new RegExp(`(?<!\\p{L})(${Object.keys(SIDE_OF).join('|')})(?!\\p{L})`, 'gu');
 
-// Lessons and finished games name the sides of one material; this gives them the names of the one in use.
-export const renameSides = (text) => text.replace(ANY_SIDE, (name) => TEAM_NAME[SIDE_OF[name]]);
+// Lessons and finished games name the sides of one material, in Vietnamese. These give the text in the language
+// in use, with the names of the sides on the board.
+const withSides = (text, translate) => translate(text.replace(ANY_SIDE, (name) => `{${SIDE_OF[name]}}`))
+  .replace(/\{([wb])\}/g, (all, side) => TEAM_NAME[side]);
+export const tell = (text, values) => withSides(text, (words) => t(words, values));
+export const tellResult = (text) => withSides(text, resultText);

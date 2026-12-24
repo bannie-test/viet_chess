@@ -1,6 +1,7 @@
 // Plays the real page in a browser. Run with: npm test
 import assert from 'node:assert/strict';
 import { createReadStream, existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -51,8 +52,8 @@ async function connect(context, rooms) {
 
 // Opens the game and hands `play` some helpers; also fails on page errors and requests to other hosts.
 async function open(options, play) {
-  const { init, rooms, store = {}, start = 'may', opening, ...page } = options;
-  const context = await browser.newContext(page);
+  const { init, rooms, store = {}, start = 'may', opening, voice, ...page } = options;
+  const context = await browser.newContext({ locale: 'vi-VN', ...page });
   // keep what the page stores across reloads, but begin with `store`
   await context.addInitScript((values) => {
     if (sessionStorage.getItem('begun')) return;
@@ -61,6 +62,10 @@ async function open(options, play) {
   }, { introSeen: true, ...store });
   if (init) await context.addInitScript(init);
   if (rooms) await connect(context, rooms);
+  if (voice) { // the feature is hidden for now, but kept working
+    const config = await readFile(join(ROOT, 'config.js'), 'utf8');
+    await context.route('**/config.js', (route) => route.fulfill({ contentType: 'text/javascript', body: config.replace('VOICE = { enabled: false }', 'VOICE = { enabled: true }') }));
+  }
   const p = await context.newPage();
   const problems = [];
   p.on('pageerror', (err) => problems.push(err.message));
@@ -495,7 +500,7 @@ describe('privacy', () => {
     await p.waitForSelector('#privacy[open]');
     assert.match(p.url(), /\/$/); // still in the game
     const text = await p.textContent('#privacyText');
-    for (const part of ['BannieDev', 'Micrô và giọng nói', 'Quảng cáo', 'Trẻ em', 'Liên hệ']) assert.ok(text.includes(part), part);
+    for (const part of ['BannieDev', 'Quảng cáo', 'Trẻ em', 'Liên hệ']) assert.ok(text.includes(part), part);
     assert.ok(!text.includes('['));
     const fits = await p.evaluate(() => {
       const box = document.getElementById('privacy').getBoundingClientRect(), text = document.getElementById('privacyText');
@@ -671,7 +676,7 @@ const speech = () => {
   };
   window.listens = () => !!ears;
 };
-const withVoice = (options, play) => open({ init: speech, start: 'nguoi', ...options, store: { voiceAgreed: true, ...options.store } }, async (tools) => {
+const withVoice = (options, play) => open({ voice: true, init: speech, start: 'nguoi', ...options, store: { voiceAgreed: true, ...options.store } }, async (tools) => {
   const { p } = tools;
   await p.waitForSelector('#mic:not([hidden])');
   const mic = async () => { await p.click('#mic'); await p.waitForFunction(() => listens()); };
@@ -681,6 +686,14 @@ const withVoice = (options, play) => open({ init: speech, start: 'nguoi', ...opt
 });
 
 describe('voice', { concurrency: 3 }, () => {
+  test('is hidden for now', () => open({ init: speech }, async ({ p }) => {
+    await p.waitForTimeout(300);
+    assert.ok(!(await p.isVisible('#mic')));
+    await p.click('[data-open=settings]:visible');
+    assert.equal(await p.locator('#set-voice').count(), 0);
+    assert.doesNotMatch(await p.innerText('#settings'), /giọng nói|micrô/i);
+  }));
+
   test('asks before every move, and takes the answer by voice or by hand', () => withVoice({}, async ({ p, mic, say, moves, question, listens, inSync, note }) => {
     await mic();
     await say('mã ép ba');
@@ -803,7 +816,7 @@ describe('voice', { concurrency: 3 }, () => {
     assert.ok(!(await p.isVisible('#mic')));
   }));
 
-  test('only in games without a clock, after agreeing, and explains a refused microphone', () => open({ init: speech, start: null }, async ({ p, choose }) => {
+  test('only in games without a clock, after agreeing, and explains a refused microphone', () => open({ voice: true, init: speech, start: null }, async ({ p, choose }) => {
     await choose('opponent', 'nguoi');
     await choose('time', '5+0');
     await p.click('#start');
@@ -823,6 +836,113 @@ describe('voice', { concurrency: 3 }, () => {
     await p.waitForFunction(() => /chưa được dùng micrô/.test(document.getElementById('voiceText').textContent));
     await p.click('#voiceClose');
     assert.ok(!(await p.isVisible('#voice')));
+  }));
+});
+
+// What a player can see or hear read out, without the names of the languages.
+const visibleText = (p) => p.evaluate(() => {
+  const shown = (el) => el.checkVisibility({ visibilityProperty: true });
+  const found = [document.title];
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const el = walk.currentNode.parentElement;
+    if (shown(el) && !el.closest('script, [lang=vi], label:has([name=set-lang])')) found.push(walk.currentNode.data);
+  }
+  for (const el of document.querySelectorAll('[aria-label], [placeholder], [alt]')) {
+    if (shown(el)) found.push(...['aria-label', 'placeholder', 'alt'].map((name) => el.getAttribute(name) ?? ''));
+  }
+  return found.join('\n');
+});
+const VIETNAMESE = /[À-ỹ]/;
+
+describe('english', { concurrency: 3 }, () => {
+  const english = { locale: 'en-US', ...PHONE };
+  const clean = async (p, where) => {
+    const line = (await visibleText(p)).split('\n').find((text) => VIETNAMESE.test(text));
+    assert.equal(line, undefined, where);
+    // nothing sticks out of the screen or of its button
+    const wide = await p.evaluate(() => [...document.querySelectorAll('button, .segments span, h1, h2, #title, #note, .words')]
+      .filter((el) => el.checkVisibility() && !el.closest('#settingsIndex, .moves, #opening') && (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline' || el.getBoundingClientRect().right > innerWidth + 1))
+      .map((el) => el.textContent));
+    assert.deepEqual(wide, [], where);
+  };
+
+  test('follows the language of the phone, on every screen', () => open({ ...english, start: null, opening: true, viewport: { width: 360, height: 740 } }, async ({ p, choose }) => {
+    assert.equal(await p.getAttribute('html', 'lang'), 'en');
+    await clean(p, 'opening');
+    await p.click('.drum');
+    await p.evaluate(() => opening.close());
+    await clean(p, 'home');
+    for (const opponent of ['nguoi', 'mang', 'may']) { await choose('opponent', opponent); await clean(p, opponent); }
+    for (const screen of ['learn', 'puzzles', 'history', 'settings']) {
+      await p.click(`#home [data-open=${screen}]`);
+      await clean(p, screen);
+      if (screen !== 'settings') await p.click(`#${screen} [data-back]`);
+    }
+    await p.click('#toPrivacy');
+    await p.waitForSelector('#privacy[open]');
+    assert.match(await p.innerText('#privacyText'), /bannietesteverything@gmail\.com/);
+    assert.match(await p.innerText('#privacyText'), /Children/);
+  }));
+
+  test('a whole game, its result and the review', () => open({ ...english, start: 'nguoi', store: { settings: { speed: 'tat', attacks: false, confirm: true } } }, async ({ p, tap, load, note, saved }) => {
+    assert.equal(await p.textContent('#title'), 'Red to move');
+    await tap('g1');
+    assert.equal(await note(), 'Knight G1: choose a marked square');
+    await tap('f3');
+    assert.equal(await p.textContent('#confirmText'), 'Knight G1 to F3?');
+    await clean(p, 'confirm');
+    await p.click('#confirmYes');
+    await p.waitForFunction(() => game.canPlay);
+    assert.match(await p.textContent('#moves'), /Nf3/);
+    await load(NEAR_MATE);
+    await tap('a1', 'a8');
+    await p.click('#confirmYes');
+    await p.waitForSelector('#result[open]');
+    assert.equal(await p.innerText('#resultTitle') + ', ' + await p.innerText('#resultNote'), 'Checkmate, Red wins');
+    await clean(p, 'result');
+    assert.equal((await saved('history'))[0].note, 'Phe Son thắng'); // kept in one language, so that it can be shown in both
+    await p.click('#toReview');
+    await clean(p, 'review');
+    await p.click('#analyse');
+    await p.waitForSelector('#counts:not([hidden])', { timeout: 20000, state: 'attached' });
+    await clean(p, 'analysis');
+    await p.click('#leave');
+    await clean(p, 'history');
+    assert.match(await p.innerText('#historyList'), /Red won \(checkmate\)/);
+  }));
+
+  test('can be chosen, and changes everything at once, also behind the settings', () => open({ start: 'nguoi' }, async ({ p, go, moves, ready }) => {
+    await go('g1f3');
+    await p.click('[data-open=settings]:visible');
+    await p.check('[name=set-lang][value=en]', { force: true });
+    assert.equal(await p.innerText('#settingsTitle'), 'Settings');
+    await clean(p, 'settings');
+    await p.click('#settings [data-back]');
+    assert.equal(await p.textContent('#title'), 'Indigo to move');
+    assert.match(await p.textContent('#moves'), /Nf3/);
+    await clean(p, 'game');
+    assert.deepEqual(await moves(), ['Nf3']);
+    await p.click('[data-open=settings]:visible');
+    await p.check('[name=set-material][value=sonmai]', { force: true });
+    await p.click('#settings [data-back]');
+    assert.equal(await p.textContent('#title'), 'Black to move');
+    await p.reload();
+    await ready();
+    await clean(p, 'home again');
+    await p.click('#home [data-open=settings]');
+    await p.check('[name=set-lang][value=vi]', { force: true });
+    await p.click('#settings [data-back]');
+    assert.match(await p.innerText('#home'), /Đối thủ/);
+    assert.doesNotMatch(await visibleText(p), /Level|Settings|Opponent/);
+  }));
+
+  test('a lesson in the middle changes language too', () => open({ start: null, store: { introSeen: null, settings: { material: 'gom' } } }, async ({ p }) => {
+    await p.click('[data-open=settings]:visible');
+    await p.check('[name=set-lang][value=en]', { force: true });
+    await p.click('#settings [data-back]');
+    assert.match(await p.innerText('#coach'), /^Tap the pawn/);
+    await clean(p, 'lesson');
   }));
 });
 

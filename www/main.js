@@ -3,10 +3,12 @@
 import { Capacitor, SystemBars, SystemBarsStyle, registerPlugin } from './vendor/capacitor-core.js';
 import { Ads } from './ads.js';
 import { Clock, canMate, formatTime } from './clock.js';
+import { VOICE } from './config.js';
+import { language, localSan, pageTexts, setLanguage, t } from './i18n.js';
 import { INTRO, PIECE_LESSONS, RULE_LESSONS } from './lessons.js';
 import { PUZZLES } from './puzzles.js';
 import { GRADES, analyse, toPgn } from './review.js';
-import { TEAM_NAME, nameSides, renameSides } from './materials.js';
+import { SIDE, TEAM_NAME, nameSides, tell, tellResult } from './materials.js';
 import { createRoom, joinRoom } from './online.js';
 import { Opening } from './opening.js';
 import { DEFAULTS, loadSettings, renderSettings, store } from './settings.js';
@@ -16,7 +18,8 @@ import { Trainer } from './trainer.js';
 import { VoiceMoves, findEars } from './voice.js';
 
 const $ = (id) => document.getElementById(id);
-const LEVEL_NAME = { de: 'Dễ', vua: 'Vừa', kho: 'Khó', ratkho: 'Rất khó' };
+const LEVELS = { de: 'Dễ', vua: 'Vừa', kho: 'Khó', ratkho: 'Rất khó' };
+const levelName = (level) => t(LEVELS[level]);
 const PIECE_VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9 };
 const HISTORY_SIZE = 50;
 const LOW_TIME = 10000;
@@ -128,7 +131,10 @@ $('leave').addEventListener('click', goBack);
 // ---------------------------------------------------------------- settings ---
 const darkPhone = matchMedia('(prefers-color-scheme: dark)');
 
+const translatePage = pageTexts(document.body);
+
 function applySettings() {
+  if (setLanguage(settings.lang)) translatePage();
   const dark = settings.theme === 'toi' || (settings.theme === 'may' && darkPhone.matches);
   const { material } = settings;
   Object.assign(document.documentElement.dataset, { theme: dark ? 'toi' : 'sang', material });
@@ -142,6 +148,7 @@ function applySettings() {
   game?.configure(settings);
 }
 darkPhone.addEventListener('change', applySettings);
+addEventListener('languagechange', applySettings);
 
 // The opening screen is bright whatever the theme.
 function showBars() {
@@ -154,16 +161,29 @@ function showSettings() {
     settings = { ...settings, [key]: value };
     store.write('settings', settings);
     applySettings();
+    if (key === 'lang') {
+      changedLanguage();
+      document.querySelector(`[name=set-lang][value=${value}]`).focus({ preventScroll: true });
+    }
     if (key === 'volume') sound.play('move');
     if (key === 'voice') renderMic();
-  }, { voice: voiceGuide() });
+  }, VOICE.enabled ? { voice: voiceGuide() } : {});
+}
+// Puts what is already on screen, or behind the settings, in the new language.
+function changedLanguage() {
+  const { scrollTop } = $('settings');
+  showSettings();
+  $('settings').scrollTop = scrollTop;
+  if (match?.view) renderRoom();
+  if (state.mode === 'view' && analysis) renderCounts();
+  trainer?.refresh();
 }
 $('resetSettings').addEventListener('click', () => {
   settings = { ...DEFAULTS };
   store.write('settings', settings);
   applySettings();
-  showSettings();
-  toast('Đã đặt lại cài đặt');
+  changedLanguage();
+  toast(t('Đã đặt lại cài đặt'));
 });
 
 // ----------------------------------------------------------- sound and ads ---
@@ -247,7 +267,7 @@ function renderSeats() {
     if (seat.hidden) continue;
     seat.dataset.color = color;
     const { player, level, online } = state.mode === 'view' ? reviewed : { ...state, online: state.remote };
-    const name = !player ? `Phe ${TEAM_NAME[color]}` : player === color ? 'Bạn' : online ? 'Đối thủ' : `Máy (${LEVEL_NAME[level]})`;
+    const name = !player ? t('Phe {side}', { side: TEAM_NAME[color] }) : player === color ? t('Bạn') : online ? t('Đối thủ') : t('Máy ({level})', { level: levelName(level) });
     const worth = (list) => list.reduce((sum, type) => sum + PIECE_VALUE[type], 0);
     const lead = worth(state.taken[color]) - worth(state.taken[color === 'w' ? 'b' : 'w']);
     const taken = make('div', { className: 'taken' });
@@ -312,8 +332,8 @@ function tick() {
   }
   const winner = expired === 'w' ? 'b' : 'w';
   game.finish(canMate(game.chess, winner)
-    ? { title: 'Hết giờ', note: `Phe ${TEAM_NAME[winner]} thắng`, winner }
-    : { title: 'Hòa cờ', note: `Phe ${TEAM_NAME[expired]} hết giờ, bên kia không đủ quân để thắng`, winner: null });
+    ? { title: 'Hết giờ', note: `Phe ${SIDE[winner]} thắng`, winner }
+    : { title: 'Hòa cờ', note: `Phe ${SIDE[expired]} hết giờ, bên kia không đủ quân để thắng`, winner: null });
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -344,9 +364,9 @@ function record() {
   else store.remove('game');
   if ((!remote || entry.moves.length > 1) && !again) store.write('history', [entry, ...pastGames()].slice(0, HISTORY_SIZE));
   $('toReview').hidden = remote && entry.moves.length < 2;
-  setText($('resultTitle'), title);
-  setText($('resultNote'), note);
-  $('rematch').textContent = entry.player ? 'Đấu lại, đổi bên' : 'Đấu lại';
+  setText($('resultTitle'), tellResult(title));
+  setText($('resultNote'), tellResult(note));
+  $('rematch').textContent = t(entry.player ? 'Đấu lại, đổi bên' : 'Đấu lại');
   // let the last move be seen first
   setTimeout(() => { if (state.result && state.mode === 'play' && !trail.length && !$('result').open) { $('result').showModal(); $('seal').hidden = true; } }, 900);
 }
@@ -386,36 +406,36 @@ $('confirmNo').addEventListener('click', () => game.confirm(false));
 $('resign').addEventListener('click', async () => {
   if (state.remote) {
     const lost = state.moves.length > 1;
-    if (await ask(lost ? 'Đầu hàng?' : 'Hủy ván?', lost ? 'Đối thủ sẽ thắng ván này.' : 'Hai bên chưa cùng đi nên không tính thắng thua.', lost ? 'Đầu hàng' : 'Hủy ván', 'Chơi tiếp')) match?.act('resign');
+    if (await ask(t(lost ? 'Đầu hàng?' : 'Hủy ván?'), t(lost ? 'Đối thủ sẽ thắng ván này.' : 'Hai bên chưa cùng đi nên không tính thắng thua.'), t(lost ? 'Đầu hàng' : 'Hủy ván'), t('Chơi tiếp'))) match?.act('resign');
     return;
   }
   const side = state.player || state.turn;
   const winner = side === 'w' ? 'b' : 'w';
-  if (!await ask('Đầu hàng?', `Phe ${TEAM_NAME[winner]} sẽ thắng ván này.`, 'Đầu hàng', 'Chơi tiếp')) return;
-  game.finish({ title: 'Đầu hàng', note: `Phe ${TEAM_NAME[winner]} thắng`, winner });
+  if (!await ask(t('Đầu hàng?'), t('Phe {side} sẽ thắng ván này.', { side: TEAM_NAME[winner] }), t('Đầu hàng'), t('Chơi tiếp'))) return;
+  game.finish({ title: 'Đầu hàng', note: `Phe ${SIDE[winner]} thắng`, winner });
 });
 
 $('draw').addEventListener('click', async () => {
   if (state.remote) {
-    if (state.moves.length - drawAsked < 10) { toast('Bạn vừa xin hòa. Hãy đi thêm vài nước rồi xin lại.'); return; }
-    if (!await ask('Xin hòa?', 'Đối thủ sẽ được hỏi có đồng ý không.', 'Xin hòa', 'Chơi tiếp') || !match) return;
+    if (state.moves.length - drawAsked < 10) { toast(t('Bạn vừa xin hòa. Hãy đi thêm vài nước rồi xin lại.')); return; }
+    if (!await ask(t('Xin hòa?'), t('Đối thủ sẽ được hỏi có đồng ý không.'), t('Xin hòa'), t('Chơi tiếp')) || !match) return;
     drawAsked = state.moves.length;
     match.act('draw');
     return;
   }
   const agreed = { title: 'Hòa cờ', note: 'Hai bên đồng ý hòa', winner: null };
   if (!state.player) {
-    if (await ask('Hòa ván này?', 'Cần cả hai người cùng đồng ý.', 'Đồng ý hòa', 'Chơi tiếp')) game.finish(agreed);
+    if (await ask(t('Hòa ván này?'), t('Cần cả hai người cùng đồng ý.'), t('Đồng ý hòa'), t('Chơi tiếp'))) game.finish(agreed);
     return;
   }
-  if (!state.canHint) { toast('Hãy chờ tới lượt bạn'); return; }
-  if (state.moves.length - drawAsked < 10) { toast('Máy vừa từ chối. Hãy đi thêm vài nước rồi xin lại.'); return; }
+  if (!state.canHint) { toast(t('Hãy chờ tới lượt bạn')); return; }
+  if (state.moves.length - drawAsked < 10) { toast(t('Máy vừa từ chối. Hãy đi thêm vài nước rồi xin lại.')); return; }
   const asked = state.moves.length;
   const answer = await game.offerDraw();
   if (answer === null) return;
   if (answer) { game.finish(agreed); return; }
   drawAsked = asked;
-  toast('Máy từ chối hòa');
+  toast(t('Máy từ chối hòa'));
 });
 
 $('result').addEventListener('close', () => {
@@ -462,18 +482,18 @@ function enterRoom(seat) {
       const inUse = match?.onBoard || trail.at(-1) === 'room';
       match = null;
       store.remove('room');
-      if (inUse) { toast('Phòng này không còn nữa'); open('home'); } else if (trail.at(-1) === 'home') renderHome();
+      if (inUse) { toast(t('Phòng này không còn nữa')); open('home'); } else if (trail.at(-1) === 'home') renderHome();
     },
     onConnection: (connected) => {
       if (match?.onBoard) setText($('heading'), roomHeading());
-      setText($('roomStatus'), connected ? 'Đang chờ bạn vào phòng. Ván sẽ tự mở.' : 'Mất kết nối, đang thử lại');
+      setText($('roomStatus'), t(connected ? 'Đang chờ bạn vào phòng. Ván sẽ tự mở.' : 'Mất kết nối, đang thử lại'));
     },
   });
 }
 
 function roomHeading() {
   if (!state.remote || !match?.view) return '';
-  return match.room.connected ? `Phòng ${match.view.code}` : 'Đang kết nối lại';
+  return match.room.connected ? t('Phòng {code}', { code: match.view.code }) : t('Đang kết nối lại');
 }
 
 let roomStatus = null; // the room's status last time
@@ -527,18 +547,19 @@ function leaveRoom() {
 function renderRoom() {
   const { code, minutes, increment, you } = match.view;
   $('roomCode').textContent = code;
-  const time = minutes ? `${minutes} phút mỗi bên${increment ? `, cộng ${increment} giây mỗi nước` : ''}` : 'không tính giờ';
-  $('roomNote').textContent = `Bạn cầm quân ${TEAM_NAME[you]}, ${time}`;
+  const time = !minutes ? t('không tính giờ')
+    : t(increment ? '{minutes} phút mỗi bên, cộng {increment} giây mỗi nước' : '{minutes} phút mỗi bên', { minutes, increment });
+  $('roomNote').textContent = t('Bạn cầm quân {side}, {time}', { side: TEAM_NAME[you], time });
 }
 
 $('roomShare').addEventListener('click', async () => {
-  const text = `Vào chơi cờ với tôi trong Cờ vua 3d - trang phục dân gian. Chọn "Bạn bè, qua mạng" rồi nhập mã phòng ${match.view.code}`;
+  const text = t('Vào chơi cờ với tôi trong Cờ vua 3d - trang phục dân gian. Chọn "Bạn bè, qua mạng" rồi nhập mã phòng {code}', { code: match.view.code });
   try {
     if (navigator.share) { await navigator.share({ text }); return; }
     await navigator.clipboard.writeText(text);
-    toast('Đã sao chép lời mời, hãy dán vào tin nhắn');
+    toast(t('Đã sao chép lời mời, hãy dán vào tin nhắn'));
   } catch (err) {
-    if (err.name !== 'AbortError') toast(`Máy này không cho sao chép. Hãy đọc mã ${match.view.code} cho bạn của bạn.`);
+    if (err.name !== 'AbortError') toast(t('Máy này không cho sao chép. Hãy đọc mã {code} cho bạn của bạn.', { code: match.view.code }));
   }
 });
 $('roomLeave').addEventListener('click', () => { leaveRoom(); open('home'); });
@@ -547,18 +568,18 @@ $('roomLeave').addEventListener('click', () => { leaveRoom(); open('home'); });
 function offer() {
   const { view } = match;
   const rival = view.you === 'w' ? 'b' : 'w';
-  const leave = ['Rời phòng', () => { leaveRoom(); open('home'); }];
+  const leave = [t('Rời phòng'), () => { leaveRoom(); open('home'); }];
   if (view.status === 'playing' && !state.result) {
-    if (view.draw === rival) return ['Đối thủ xin hòa', 'Đồng ý hòa', () => match.act('draw'), 'Từ chối', () => match.act('decline')];
-    if (view.away >= 120) return ['Đối thủ đã rời hơn 2 phút', state.moves.length > 1 ? 'Nhận thắng' : 'Hủy ván', () => match.act('claim')];
-    if (view.draw === view.you) return ['Đã xin hòa, chờ đối thủ trả lời'];
-    if (view.away >= 30) return ['Đối thủ đang mất kết nối'];
+    if (view.draw === rival) return [t('Đối thủ xin hòa'), t('Đồng ý hòa'), () => match.act('draw'), t('Từ chối'), () => match.act('decline')];
+    if (view.away >= 120) return [t('Đối thủ đã rời hơn 2 phút'), t(state.moves.length > 1 ? 'Nhận thắng' : 'Hủy ván'), () => match.act('claim')];
+    if (view.draw === view.you) return [t('Đã xin hòa, chờ đối thủ trả lời')];
+    if (view.away >= 30) return [t('Đối thủ đang mất kết nối')];
     return null;
   }
   if (!state.result) return null;
-  if (view.closed || match.broken) return ['Đối thủ đã rời phòng', null, null, ...leave];
-  if (view.rematch === view.you) return ['Đang chờ đối thủ nhận đấu lại', null, null, ...leave];
-  return [view.rematch === rival ? 'Đối thủ muốn đấu lại' : 'Đấu thêm ván nữa?', 'Đấu lại, đổi bên', () => match.act('rematch'), ...leave];
+  if (view.closed || match.broken) return [t('Đối thủ đã rời phòng'), null, null, ...leave];
+  if (view.rematch === view.you) return [t('Đang chờ đối thủ nhận đấu lại'), null, null, ...leave];
+  return [t(view.rematch === rival ? 'Đối thủ muốn đấu lại' : 'Đấu thêm ván nữa?'), t('Đấu lại, đổi bên'), () => match.act('rematch'), ...leave];
 }
 let offered = null;
 function renderOffer() {
@@ -579,15 +600,15 @@ $('offerNo').addEventListener('click', () => offered?.[4]());
 // Runs a request for a room with its button off, and enters the room it gives.
 async function requestRoom(button, request) {
   if (button.disabled) return;
-  if (!await gameReady) { toast('Máy này không mở được 3D nên chưa chơi được'); return; }
+  if (!await gameReady) { toast(t('Máy này không mở được 3D nên chưa chơi được')); return; }
   button.disabled = true;
   try {
     const view = await request();
     if (view.error) {
-      toast({
+      toast(t({
         not_found: 'Không thấy phòng này. Hãy xem lại mã, hoặc bảo bạn của bạn tạo phòng mới.',
         full: 'Phòng này đã đủ hai người',
-      }[view.error] ?? 'Chưa mở được phòng, hãy thử lại');
+      }[view.error] ?? 'Chưa mở được phòng, hãy thử lại'));
       return;
     }
     enterRoom({ id: view.id, token: view.token });
@@ -597,7 +618,7 @@ async function requestRoom(button, request) {
     else openMatch();
   } catch (err) {
     console.info('Could not get a room:', err.message);
-    toast('Chưa kết nối được. Hãy kiểm tra mạng rồi thử lại.');
+    toast(t('Chưa kết nối được. Hãy kiểm tra mạng rồi thử lại.'));
   } finally {
     button.disabled = false;
   }
@@ -608,7 +629,7 @@ async function mayLeaveRoom() {
   if (!match) return true;
   const { status, moves } = match.view ?? {};
   const note = status === 'waiting' ? 'Mã phòng cũ sẽ không dùng được nữa.' : moves?.length > 1 ? 'Ván đang chơi sẽ tính là bạn thua.' : 'Ván đang chơi sẽ bị hủy.';
-  if (status !== 'over' && !await ask('Rời phòng đang mở?', note, 'Rời phòng', 'Ở lại')) return false;
+  if (status !== 'over' && !await ask(t('Rời phòng đang mở?'), t(note), t('Rời phòng'), t('Ở lại'))) return false;
   leaveRoom();
   renderHome();
   return true;
@@ -631,17 +652,17 @@ function renderHome() {
   if (match?.view) {
     const { code, status, moves } = match.view;
     $('resume').hidden = false;
-    setText($('resumeTitle'), `Vào lại phòng ${code}`);
-    $('resumeNote').textContent = status === 'waiting' ? 'Đang chờ bạn vào phòng' : status === 'over' ? 'Ván đã xong' : `Đang chơi, đã đi ${Math.ceil(moves.length / 2)} nước`;
+    setText($('resumeTitle'), t('Vào lại phòng {code}', { code }));
+    $('resumeNote').textContent = status === 'waiting' ? t('Đang chờ bạn vào phòng') : status === 'over' ? t('Ván đã xong') : t('Đang chơi, đã đi {n} nước', { n: Math.ceil(moves.length / 2) });
     return;
   }
-  setText($('resumeTitle'), 'Chơi tiếp');
+  setText($('resumeTitle'), t('Chơi tiếp'));
   const saved = store.read('game');
   const going = !!saved?.moves?.length;
   $('resume').hidden = !going;
   if (going) {
-    const who = saved.player ? `Đấu máy, mức ${LEVEL_NAME[saved.level]}` : 'Hai người chơi';
-    $('resumeNote').textContent = `${who}, đã đi ${Math.ceil(saved.moves.length / 2)} nước`;
+    const n = Math.ceil(saved.moves.length / 2);
+    $('resumeNote').textContent = saved.player ? t('Đấu máy, mức {level}, đã đi {n} nước', { level: levelName(saved.level), n }) : t('Hai người chơi, đã đi {n} nước', { n });
   }
 }
 function showSetup() {
@@ -649,7 +670,7 @@ function showSetup() {
   $('levelField').hidden = opponent !== 'may';
   $('colorField').hidden = opponent === 'nguoi';
   $('join').hidden = opponent !== 'mang';
-  setText($('start'), opponent === 'mang' ? 'Tạo phòng' : 'Chơi');
+  setText($('start'), t(opponent === 'mang' ? 'Tạo phòng' : 'Chơi'));
 }
 setup.addEventListener('change', () => {
   showSetup();
@@ -657,11 +678,11 @@ setup.addEventListener('change', () => {
 });
 setup.addEventListener('submit', async (event) => {
   event.preventDefault();
-  if (!await gameReady) { toast('Máy này không mở được 3D nên chưa chơi được'); return; }
+  if (!await gameReady) { toast(t('Máy này không mở được 3D nên chưa chơi được')); return; }
   const { opponent, level, color, time } = Object.fromEntries(new FormData(setup));
   const online = opponent === 'mang';
   if (!await mayLeaveRoom()) return;
-  if (!online && !$('resume').hidden && !await ask('Bỏ ván đang chơi?', 'Ván đang chơi dở sẽ không được lưu.', 'Chơi ván mới', 'Giữ ván cũ')) return;
+  if (!online && !$('resume').hidden && !await ask(t('Bỏ ván đang chơi?'), t('Ván đang chơi dở sẽ không được lưu.'), t('Chơi ván mới'), t('Giữ ván cũ'))) return;
   const [minutes, increment] = time.split('+').map(Number);
   const side = color === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : color;
   if (online) {
@@ -678,16 +699,17 @@ $('resume').addEventListener('click', async () => {
 });
 
 // ------------------------------------------------------- the privacy policy ---
-// Shown in the game itself. The text is that of quyen-rieng-tu.html, which the store links to.
+// Shown in the game itself. The text is that of quyen-rieng-tu.html, which the store links to, or of privacy.html in English.
 $('toPrivacy').addEventListener('click', async (event) => {
   event.preventDefault();
-  const { href } = event.currentTarget;
-  if (!$('privacyText').childElementCount) {
+  const href = language() === 'vi' ? 'quyen-rieng-tu.html' : 'privacy.html';
+  if ($('privacyText').lang !== language()) {
     try {
       const page = new DOMParser().parseFromString(await (await fetch(href)).text(), 'text/html').querySelector('main');
       page.querySelectorAll('.back, h1').forEach((node) => node.remove());
       page.querySelectorAll('a').forEach((link) => Object.assign(link, { target: '_blank', rel: 'noopener' }));
       $('privacyText').replaceChildren(...page.children);
+      $('privacyText').lang = language();
     } catch { location.href = href; return; }
   }
   if (!$('privacy').open) $('privacy').showModal();
@@ -699,7 +721,7 @@ $('privacyClose').addEventListener('click', () => $('privacy').close());
 let voice = null; // exists once the board is ready, where speech can be recognised
 
 function renderMic() {
-  $('mic').hidden = !voice || !settings.voice || state.mode !== 'play' || clock.limited || !!state.result;
+  $('mic').hidden = !voice || !settings.voice || language() !== 'vi' || state.mode !== 'play' || clock.limited || !!state.result;
   $('mic').disabled = !voice?.active && !game?.canPlay;
   if ($('mic').hidden) voice?.stop();
 }
@@ -755,15 +777,15 @@ function renderLessons() {
     ...lessons.map((lesson) => {
       const button = make('button', { type: 'button', className: 'item' },
         icon('p-' + (lesson.piece || 'p'), 'solid'),
-        make('span', { className: 'words' }, make('b', { textContent: lesson.title }), make('small', { textContent: lesson.about })));
-      if (learned[lesson.id]) button.append(make('span', { className: 'state', textContent: 'Đã học' }));
+        make('span', { className: 'words' }, make('b', { textContent: t(lesson.title) }), make('small', { textContent: t(lesson.about) })));
+      if (learned[lesson.id]) button.append(make('span', { className: 'state', textContent: t('Đã học') }));
       button.addEventListener('click', () => openLesson(lesson));
       return button;
     }));
   $('lessonList').replaceChildren(
-    card('Từng quân cờ', PIECE_LESSONS),
-    card('Luật và nước đặc biệt', RULE_LESSONS),
-    card('Cách dùng', [{ ...INTRO, title: 'Xem lại phần giới thiệu', about: 'Cách đi quân, xoay bàn và các nút' }]),
+    card(t('Từng quân cờ'), PIECE_LESSONS),
+    card(t('Luật và nước đặc biệt'), RULE_LESSONS),
+    card(t('Cách dùng'), [{ ...INTRO, title: 'Xem lại phần giới thiệu', about: 'Cách đi quân, xoay bàn và các nút' }]),
   );
 }
 
@@ -775,14 +797,14 @@ function renderPuzzles() {
       const stars = solved[i] || 0;
       const button = make('button', { type: 'button', className: stars ? 'solved' : '', textContent: i + 1 },
         make('small', { textContent: '★'.repeat(stars) }));
-      button.setAttribute('aria-label', `Câu ${i + 1}, ${stars ? `đã giải, ${stars} sao` : 'chưa giải'}`);
+      button.setAttribute('aria-label', t(stars ? 'Câu {n}, đã giải, {stars} sao' : 'Câu {n}, chưa giải', { n: i + 1, stars }));
       button.addEventListener('click', () => openPuzzle(i));
       return [button];
     })));
   $('puzzleList').replaceChildren(
-    make('p', { textContent: `Đã giải ${Object.keys(solved).length} trên ${PUZZLES.length} câu. Giải ngay lần đầu, không cần gợi ý, được ba sao.` }),
-    card('Chiếu hết trong 1 nước', 1),
-    card('Chiếu hết trong 2 nước', 2),
+    make('p', { textContent: t('Đã giải {n} trên {all} câu. Giải ngay lần đầu, không cần gợi ý, được ba sao.', { n: Object.keys(solved).length, all: PUZZLES.length }) }),
+    card(t('Chiếu hết trong 1 nước'), 1),
+    card(t('Chiếu hết trong 2 nước'), 2),
   );
 }
 
@@ -800,8 +822,8 @@ async function openPuzzle(index) {
 function showLesson(view) {
   lessonView = view;
   setText($('heading'), view.heading);
-  setText($('coach'), renameSides(view.text));
-  setText($('verdict'), renameSides(view.verdict));
+  setText($('coach'), view.text);
+  setText($('verdict'), view.verdict);
   $('verdict').classList.toggle('right', view.right);
   $('steps').hidden = !view.steps;
   $('steps').replaceChildren(...(view.steps || []).map((done) => make('i', { className: done ? 'done' : '' })));
@@ -841,20 +863,23 @@ function pastGames() {
 
 function renderHistory() {
   const games = pastGames();
-  const date = new Intl.DateTimeFormat('vi', { day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const date = new Intl.DateTimeFormat(language() === 'vi' ? 'vi' : 'en-GB', {
+    day: 'numeric', month: language() === 'vi' ? 'numeric' : 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  });
   const items = games.map((entry) => {
     const { player, winner, level, moves } = entry;
-    const outcome = !winner ? 'Hòa' : !player ? `Phe ${TEAM_NAME[winner]} thắng` : player === winner ? 'Bạn thắng' : entry.online ? 'Đối thủ thắng' : 'Máy thắng';
-    const who = entry.online ? 'Bạn bè, qua mạng' : player ? `Máy, mức ${LEVEL_NAME[level]}` : 'Hai người chơi';
+    const outcome = winner && !player ? t('Phe {side} thắng', { side: TEAM_NAME[winner] })
+      : t(!winner ? 'Hòa' : player === winner ? 'Bạn thắng' : entry.online ? 'Đối thủ thắng' : 'Máy thắng');
+    const who = entry.online ? t('Bạn bè, qua mạng') : player ? t('Máy, mức {level}', { level: levelName(level) }) : t('Hai người chơi');
     const button = make('button', { type: 'button', className: 'item' },
       icon('p-k', 'solid'),
-      make('span', { className: 'words' }, make('b', { textContent: `${outcome} (${entry.title.toLowerCase()})` }),
-        make('small', { textContent: `${who}, ${Math.ceil(moves.length / 2)} nước, ${date.format(entry.date)}` })));
+      make('span', { className: 'words' }, make('b', { textContent: `${outcome} (${tellResult(entry.title).toLowerCase()})` }),
+        make('small', { textContent: `${who}, ${t('{n} nước', { n: Math.ceil(moves.length / 2) })}, ${date.format(entry.date)}` })));
     button.addEventListener('click', async () => { if (await gameReady) openReview(entry); });
     return button;
   });
   $('historyList').replaceChildren(make('section', { className: 'card' },
-    ...(items.length ? items : [make('p', { className: 'empty', textContent: 'Chưa có ván nào. Các ván chơi xong sẽ nằm ở đây để xem lại và phân tích.' })])));
+    ...(items.length ? items : [make('p', { className: 'empty', textContent: t('Chưa có ván nào. Các ván chơi xong sẽ nằm ở đây để xem lại và phân tích.') })])));
 }
 
 function openReview(entry) {
@@ -862,8 +887,6 @@ function openReview(entry) {
   trainer.close();
   reviewed = entry;
   analysis = null;
-  setText($('heading'), 'Xem lại');
-  setText($('analyse'), 'Phân tích ván');
   $('analyse').hidden = false;
   $('counts').hidden = true;
   game.openReview(entry);
@@ -873,30 +896,28 @@ function openReview(entry) {
 function renderReview() {
   const { ply } = state;
   const review = game.review;
+  setText($('heading'), t('Xem lại'));
+  if (!analysing) setText($('analyse'), t('Phân tích ván'));
   const marks = analysis?.moves.map((move) => GRADES[move.grade].mark);
-  renderMoves($('reviewMoves'), names.get(reviewed) ?? nameMoves(reviewed), ply, { marks, onPick: (to) => game.goTo(to) });
+  renderMoves($('reviewMoves'), reviewed.moves.map(localSan), ply, { marks, onPick: (to) => game.goTo(to) });
   for (const button of document.querySelectorAll('[data-go]')) {
     const forward = button.dataset.go === 'next' || button.dataset.go === 'last';
     button.disabled = forward ? ply === review.moves.length : ply === 0;
   }
   const move = ply && analysis?.moves[ply - 1];
-  let note = ply === review.moves.length ? renameSides(`${reviewed.title}. ${reviewed.note}`) : ply ? `Sau nước ${Math.ceil(ply / 2)} của phe ${TEAM_NAME[state.turn === 'w' ? 'b' : 'w']}` : 'Đầu ván';
-  if (move) note = GRADES[move.grade].label + (['best', 'good'].includes(move.grade) ? '' : `. Nên đi ${localName(move.bestSan)}`);
+  let note = ply === review.moves.length ? `${tellResult(reviewed.title)}. ${tellResult(reviewed.note)}`
+    : ply ? t('Sau nước {n} của phe {side}', { n: Math.ceil(ply / 2), side: TEAM_NAME[state.turn === 'w' ? 'b' : 'w'] }) : t('Đầu ván');
+  if (move) {
+    const grade = t(GRADES[move.grade].label);
+    note = ['best', 'good'].includes(move.grade) ? grade : t('{grade}. Nên đi {move}', { grade, move: localSan(move.bestSan) });
+  }
   if (!analysing) setText($('reviewNote'), note);
   $('balance').hidden = !analysis;
   if (analysis) {
     const score = analysis.scores[ply];
     $('balance').firstElementChild.style.width = `${50 + 50 * Math.tanh(score / 450)}%`;
-    $('balance').setAttribute('aria-label', Math.abs(score) < 50 ? 'Thế cờ cân bằng' : `Phe ${TEAM_NAME[score > 0 ? 'w' : 'b']} đang hơn`);
+    $('balance').setAttribute('aria-label', Math.abs(score) < 50 ? t('Thế cờ cân bằng') : t('Phe {side} đang hơn', { side: TEAM_NAME[score > 0 ? 'w' : 'b'] }));
   }
-}
-
-// Vietnamese names of a finished game's moves, which the board only knows up to the current one.
-const names = new WeakMap();
-const localName = (san) => san.replace(/[KQRBN]/g, (letter) => ({ K: 'V', Q: 'H', R: 'X', B: 'T', N: 'M' })[letter]);
-function nameMoves(entry) {
-  names.set(entry, entry.moves.map(localName));
-  return names.get(entry);
 }
 
 for (const button of document.querySelectorAll('[data-go]')) {
@@ -911,11 +932,11 @@ $('analyse').addEventListener('click', async () => {
   const entry = reviewed;
   const controller = analysing = new AbortController();
   $('analyse').disabled = true;
-  setText($('analyse'), 'Đang phân tích');
+  setText($('analyse'), t('Đang phân tích'));
   try {
     const found = await analyse(entry, {
       signal: controller.signal,
-      onProgress: (done, total) => setText($('analyse'), `Đang phân tích ${Math.round((done / total) * 100)}%`),
+      onProgress: (done, total) => setText($('analyse'), t('Đang phân tích {n}%', { n: Math.round((done / total) * 100) })),
     });
     analysing = null;
     analysis = found;
@@ -925,8 +946,8 @@ $('analyse').addEventListener('click', async () => {
   } catch (err) {
     if (controller.signal.aborted) return;
     console.error(err);
-    toast('Chưa phân tích được ván này');
-    setText($('analyse'), 'Phân tích ván');
+    toast(t('Chưa phân tích được ván này'));
+    setText($('analyse'), t('Phân tích ván'));
   } finally {
     if (analysing === controller) analysing = null;
     $('analyse').disabled = false;
@@ -944,7 +965,7 @@ function renderCounts() {
   $('counts').replaceChildren(
     ...['', TEAM_NAME.w, TEAM_NAME.b].map((text) => make('span', { textContent: text })),
     ...Object.entries(GRADES).flatMap(([grade, { label, mark }]) => [
-      make('span', { textContent: mark ? `${label} ${mark}` : label }),
+      make('span', { textContent: mark ? `${t(label)} ${mark}` : t(label) }),
       make('span', { textContent: count(grade, 0) }), make('span', { textContent: count(grade, 1) }),
     ]),
   );
@@ -952,10 +973,10 @@ function renderCounts() {
 
 $('copyPgn').addEventListener('click', async () => {
   try {
-    await navigator.clipboard.writeText(toPgn(reviewed, LEVEL_NAME[reviewed.level]));
-    toast('Đã sao chép ván cờ dạng PGN');
+    await navigator.clipboard.writeText(toPgn(reviewed, reviewed.player && !reviewed.online ? levelName(reviewed.level) : ''));
+    toast(t('Đã sao chép ván cờ dạng PGN'));
   } catch {
-    toast('Máy này không cho sao chép');
+    toast(t('Máy này không cho sao chép'));
   }
 });
 
@@ -1017,7 +1038,7 @@ const gameReady = (async () => {
           store.write('puzzles', { ...solved, [index]: Math.max(stars, solved[index] || 0) });
         },
       });
-      findEars(native ? registerPlugin('Voice') : null).then((ears) => {
+      if (VOICE.enabled) findEars(native ? registerPlugin('Voice') : null).then((ears) => {
         if (!ears) return;
         voice = new VoiceMoves(game, ears, { settings: () => settings, onView: showVoice });
         renderMic();
@@ -1028,7 +1049,7 @@ const gameReady = (async () => {
   } catch (err) {
     console.error(err);
     showBoard();
-    setText($('note'), 'Máy này không mở được 3D nên chưa chơi được. Đang hiện ảnh tĩnh.');
+    setText($('note'), t('Máy này không mở được 3D nên chưa chơi được. Đang hiện ảnh tĩnh.'));
     return false;
   }
 })();

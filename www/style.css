@@ -305,6 +305,7 @@ input[type=range] { width: 40%; height: 44px; accent-color: var(--son); }
   display: grid; place-items: center; min-height: 46px; padding: 4px 14px; border: 2px solid var(--edge); border-radius: 10px;
   font-weight: 600; color: var(--ink); text-align: center;
 }
+#levelField:lang(en) label > span { padding: 0 9px; }
 .segments input:checked ~ span { background: var(--son); border-color: var(--son); color: var(--on-son); }
 .segments input:focus-visible ~ span { outline: 3px solid var(--focus); outline-offset: 2px; }
 
@@ -313,6 +314,8 @@ input[type=range] { width: 40%; height: 44px; accent-color: var(--son); }
 .home .banner { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; }
 .home h1 { font-size: clamp(40px, 11.5vw, 72px); line-height: 0.95; white-space: nowrap; }
 .home h1 small { display: block; margin-top: 2px; font-size: 0.47em; color: var(--ink); }
+.home h1:lang(en) { font-size: clamp(32px, 9vw, 56px); }
+.home h1:lang(en) small { font-size: 0.6em; }
 .home .cover { width: 100%; max-height: 130px; object-fit: contain; }
 .form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .field { display: grid; padding: 4px 0 8px; border: 0; margin: 0; min-width: 0; }
@@ -407,6 +410,8 @@ dialog .stack { display: grid; gap: 10px; }
 #opening h1 span { display: block; paint-order: stroke fill; -webkit-text-stroke: calc(6 * var(--u)) var(--paper); }
 #opening h1 span:first-child { font-size: calc(84 * var(--u)); line-height: 0.9; }
 #opening h1 span:last-child { font-size: calc(43 * var(--u)); line-height: 1.05; }
+#opening h1:lang(en) span:first-child { font-size: calc(50 * var(--u)); }
+#opening h1:lang(en) span:last-child { font-size: calc(32 * var(--u)); }
 .figure { position: relative; width: calc(195 * var(--u)); height: calc(400 * var(--u)); margin: calc(-6 * var(--u)) 0 calc(-14 * var(--u)); }
 .figure.w { grid-area: left; justify-self: end; }
 .figure.b { grid-area: right; justify-self: start; }

@@ -2,7 +2,9 @@
 //
 // It reports what the side panel shows through onShow, and never touches the page itself.
 
+import { t } from './i18n.js';
 import { satisfies } from './lessons.js';
+import { tell } from './materials.js';
 
 const split = (text) => ({ from: text.slice(0, 2), to: text.slice(2, 4), promotion: text[4] });
 const RETRY_MS = 1300; // long enough to see what went wrong
@@ -71,21 +73,27 @@ export class Trainer {
   }
 
   show(verdict = '', right = false) {
+    this.shown = [verdict, right];
     const { lesson, puzzle, at, done } = this;
     const last = !puzzle && at === lesson.steps.length - 1;
     this.onShow({
-      heading: puzzle ? `Câu đố ${this.index + 1}` : lesson.title,
+      heading: puzzle ? t('Câu đố {n}', { n: this.index + 1 }) : t(lesson.title),
       text: puzzle
-        ? `${this.player === 'w' ? 'Son' : 'Chàm'} đi trước, chiếu hết trong ${puzzle.moves} nước.`
-        : this.step.text,
+        ? tell(`${this.player === 'w' ? 'Son' : 'Chàm'} đi trước, chiếu hết trong {n} nước.`, { n: puzzle.moves })
+        : tell(this.step.text),
       steps: puzzle ? null : lesson.steps.map((_, i) => i < at || (i === at && done)),
-      verdict,
+      verdict: tell(verdict),
       right,
       done,
       last,
       canHint: !done && !!(puzzle || this.step.solution),
-      next: puzzle ? 'Câu tiếp theo' : last ? 'Xong' : 'Tiếp',
+      next: t(puzzle ? 'Câu tiếp theo' : last ? 'Xong' : 'Tiếp'),
     });
+  }
+
+  // The same again, in another language or with other names for the sides.
+  refresh() {
+    if (this.lesson || this.puzzle) this.show(...this.shown);
   }
 
   // --- what the player does ---
