@@ -78,7 +78,7 @@ function showTrail() {
   const top = trail.at(-1);
   for (const id of SCREENS) $(id).hidden = id !== top;
   $('app').inert = !!top || !window.opening.revealed;
-  if (top) voice?.stop();
+  if (top) voice?.stop(); else ads.start(); // not before the first board is on screen
   runClock();
 }
 function open(id) {
@@ -170,9 +170,7 @@ $('resetSettings').addEventListener('click', () => {
 const sound = new Sound();
 const ads = new Ads({
   onBannerHeight: (height) => document.documentElement.style.setProperty('--ad', height + 'px'),
-  onPrivacyOptions: (needed) => { $('adOptions').hidden = !needed; },
 });
-$('adOptions').addEventListener('click', () => ads.showPrivacyOptions());
 
 const SOUND_SETTING = {
   select: 'soundMove', move: 'soundMove', capture: 'soundMove', promote: 'soundMove', check: 'soundCheck', end: 'soundEnd', time: 'soundTime',
@@ -726,7 +724,7 @@ function showVoice(view) {
 $('mic').addEventListener('click', async () => {
   if (voice.active) { voice.stop(); return; }
   if (!store.read('voiceAgreed')) {
-    const note = 'Lời bạn nói do dịch vụ nhận giọng nói của máy xử lý, thường là của Google, và có thể được gửi qua mạng. Game không thu và không lưu âm thanh.';
+    const note = 'Lời bạn nói do dịch vụ nhận giọng nói của máy xử lý, thường là của Google, và có thể được gửi qua mạng. Game không thu và không lưu âm thanh. Nếu còn nhỏ tuổi, bạn hãy hỏi bố mẹ trước.';
     if (!await ask('Dùng micrô để đi quân?', note, 'Dùng micrô', 'Để sau')) return;
     store.write('voiceAgreed', true);
   }
@@ -1039,4 +1037,3 @@ gameReady.then((ok) => {
   const seat = store.read('room');
   if (ok && seat && !match) enterRoom(seat);
 });
-ads.start();

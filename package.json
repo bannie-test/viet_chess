@@ -13,7 +13,6 @@
     "android": "cap sync android && cap open android"
   },
   "dependencies": {
-    "@capacitor-community/admob": "^9.1.2",
     "@capacitor/android": "^9.2.1",
     "@capacitor/app": "^9.0.3",
     "@capacitor/core": "^9.2.1"

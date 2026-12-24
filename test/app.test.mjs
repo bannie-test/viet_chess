@@ -476,18 +476,15 @@ describe('learning', { concurrency: 3 }, () => {
 });
 
 // Stands in for the Android bridge, to check when ads are asked for and shown.
-function fakeAndroid({ consent, startedAgo = 0 }) {
+function fakeAndroid({ startedAgo = 0, noAds = false } = {}) {
   window.adCalls = [];
   window.adListeners = {};
-  const answers = {
-    requestConsentInfo: () => consent.first,
-    showConsentForm: () => consent.afterForm,
-    showInterstitial: () => { setTimeout(() => window.adListeners.interstitialAdDismissed({}), 50); },
-  };
   if (startedAgo) { const now = Date.now; let first = true; Date.now = () => { const t = now(); if (first) { first = false; return t - startedAgo; } return t; }; }
-  window.fakePlugin = (plugin, method, options) => {
-    if (plugin === 'AdMob') window.adCalls.push(method);
-    return Promise.resolve(answers[method]?.(options) ?? {});
+  window.fakePlugin = async (plugin, method) => {
+    if (plugin === 'Ads') window.adCalls.push(method);
+    if (noAds && method === 'prepareInterstitial') throw new Error('no ad');
+    if (method === 'showInterstitial') { await new Promise((r) => setTimeout(r, 50)); window.adClosed = true; }
+    return {};
   };
 }
 
@@ -846,33 +843,43 @@ describe('ads', { concurrency: 3 }, () => {
     });
     await p.evaluate(async () => {
       const { Ads } = await import('./ads.js?test');
-      window.ads = new Ads({ onBannerHeight: (h) => { window.bannerHeight = h; }, onPrivacyOptions: (n) => { window.privacyOptions = n; } });
+      window.ads = new Ads({ onBannerHeight: (h) => { window.bannerHeight = h; } });
       await window.ads.start();
     });
     await run(p);
   });
-  const yes = { status: 'NOT_REQUIRED', canRequestAds: true, privacyOptionsRequirementStatus: 'NOT_REQUIRED' };
-
-  test('asks nothing of AdMob until consent is given', () => withAds({
-    consent: {
-      first: { status: 'REQUIRED', isConsentFormAvailable: true, canRequestAds: false, privacyOptionsRequirementStatus: 'REQUIRED' },
-      afterForm: { status: 'REQUIRED', canRequestAds: false, privacyOptionsRequirementStatus: 'REQUIRED' },
-    },
-  }, async (p) => {
-    assert.deepEqual(await p.evaluate(() => adCalls), ['requestConsentInfo', 'showConsentForm']);
-    assert.equal(await p.evaluate(() => privacyOptions), true);
-  }));
-
-  test('shows a banner, and no full-screen ad in the first minutes', () => withAds({ consent: { first: yes } }, async (p) => {
-    await p.evaluate(async () => { adListeners.bannerAdSizeChanged({ width: 390, height: 61 }); await ads.betweenGames(); });
+  test('shows a banner, and no full-screen ad in the first minutes', () => withAds({}, async (p) => {
+    await p.evaluate(async () => { adListeners.bannerHeight({ height: 61 }); await ads.start(); await ads.betweenGames(); });
     const calls = await p.evaluate(() => adCalls);
-    assert.ok(calls.indexOf('initialize') < calls.indexOf('showBanner'));
+    assert.equal(calls[0], 'start');
+    assert.equal(calls.filter((call) => call === 'showBanner').length, 1); // also when started twice
     assert.ok(!calls.includes('showInterstitial'));
     assert.equal(await p.evaluate(() => bannerHeight), 61);
   }));
 
-  test('shows one full-screen ad, waits for it, then keeps the pause', () => withAds({ consent: { first: yes }, startedAgo: 10 * 60000 }, async (p) => {
-    await p.evaluate(async () => { await ads.betweenGames(); await ads.betweenGames(); });
+  test('shows one full-screen ad, waits for it, then keeps the pause', () => withAds({ startedAgo: 10 * 60000 }, async (p) => {
+    assert.equal(await p.evaluate(async () => { await ads.betweenGames(); return window.adClosed; }), true);
+    await p.evaluate(() => ads.betweenGames());
     assert.equal(await p.evaluate(() => adCalls.filter((c) => c === 'showInterstitial').length), 1);
+  }));
+
+  test('the game goes on when there is no ad', () => withAds({ startedAgo: 10 * 60000, noAds: true }, async (p) => {
+    await p.evaluate(() => ads.betweenGames());
+    assert.ok(!(await p.evaluate(() => adCalls)).includes('showInterstitial'));
+  }));
+
+  test('no ads before the first board is on screen', () => open({ start: null, init: fakeAndroid }, async ({ p, ready }) => {
+    // the whole page as in the Android app
+    await p.route('**/vendor/capacitor-core.js', (route) => route.fulfill({
+      contentType: 'text/javascript',
+      body: `export const Capacitor = { isNativePlatform: () => true, getPlatform: () => 'android' };
+        export const registerPlugin = (name) => new Proxy({}, { get: (_, method) => async (options) => window.fakePlugin(name, method, options) });
+        export const SystemBars = registerPlugin('SystemBars'), SystemBarsStyle = { Dark: 'DARK', Light: 'LIGHT' };`,
+    }));
+    await p.reload();
+    await ready();
+    assert.deepEqual(await p.evaluate(() => adCalls), []);
+    await p.click('#start');
+    await p.waitForFunction(() => adCalls.includes('showBanner'));
   }));
 });
