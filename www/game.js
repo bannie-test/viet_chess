@@ -12,21 +12,21 @@ import * as THREE from 'three';
 import { Chess } from './vendor/chess.js';
 import { SQUARE, createBoard } from './board.js';
 import { LEVELS, findBestMove, positionKey } from './engine.js';
-import { BUILDERS } from './pieces.js';
+import { MATERIALS, TEAM_NAME } from './materials.js';
+import { KINDS, loadSide } from './models.js';
 
-const MODEL = { k: 'vua', q: 'hau', r: 'xe', b: 'tuong', n: 'ma', p: 'tot' };
 export const PIECE_NAME = { k: 'Vua', q: 'Hậu', r: 'Xe', b: 'Tượng', n: 'Mã', p: 'Tốt' };
 const SAN_LETTER = { K: 'V', Q: 'H', R: 'X', B: 'T', N: 'M' };
-export const TEAM_NAME = { w: 'Son', b: 'Chàm' };
-const TEAM = { w: 'son', b: 'cham' };
 const SHADOW_RADIUS = { vua: 118, hau: 108, tuong: 122, ma: 122, xe: 116, tot: 100 };
 
 const TOP_DOWN = 1.5605; // just short of 90°, so "up" stays defined
 const YAW = { w: 0, b: Math.PI };
 const PITCH = 0.86, PITCH_NARROW = 1.02; // upright screens have the height to look more from above
 const TRAY_SCALE = 0.52;
+const TRAY_ROW = 15; // on upright screens, captured pieces in one row before and one behind the board
 const NARROW = 1.25; // below this width / height there is no room for captured pieces beside the board
 const SPEED = { cham: 1.7, vua: 1, nhanh: 0.5, tat: 0 }; // how long moves take, relative to normal
+const ATTACK_RATE = { cham: 0.8, vua: 1, nhanh: 1.5 }; // how fast attacks at full length are
 
 
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
@@ -37,35 +37,13 @@ const squareCenter = (square) => [
   (3.5 - (Number(square[1]) - 1)) * SQUARE,
 ];
 
-// ------------------------------------------------------------ piece models ---
-const models = new Map();
-function pieceModel(type, color) {
-  const key = type + color;
-  if (!models.has(key)) models.set(key, BUILDERS[MODEL[type]](TEAM[color]));
-  return models.get(key).clone();
-}
-
-const shadowGeometry = new THREE.CircleGeometry(1, 48).rotateX(-Math.PI / 2);
-const shadowMaterial = new THREE.MeshBasicMaterial({
-  color: 0x3a1d10, transparent: true, opacity: 0.34, depthWrite: false,
-});
-
-function createPiece(type, color) {
-  const model = pieceModel(type, color);
-  if (color === 'w') model.rotation.y = Math.PI;
-  const shadow = new THREE.Mesh(shadowGeometry, shadowMaterial);
-  shadow.scale.setScalar(SHADOW_RADIUS[MODEL[type]] + 22);
-  shadow.position.set(14, 1.2, -10);
-  const piece = new THREE.Group();
-  piece.add(model, shadow);
-  piece.userData = { type, color, model };
-  return piece;
-}
+const shadowGeometry = new THREE.CircleGeometry(1, 32).rotateX(-Math.PI / 2);
+const shadowMaterial = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.34, depthWrite: false });
 
 // ---------------------------------------------------------- square markers ---
+const plainColor = (hex) => new THREE.Color().setHex(hex, THREE.LinearSRGBColorSpace);
 function markerMaterial(hex, opacity, extra) {
-  const color = new THREE.Color().setHex(hex, THREE.LinearSRGBColorSpace);
-  return new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, ...extra });
+  return new THREE.MeshBasicMaterial({ color: plainColor(hex), transparent: true, opacity, depthWrite: false, ...extra });
 }
 
 function frameGeometry(width) {
@@ -104,7 +82,10 @@ export class ChessGame {
    * @param {object} [options]
    * @param {(state: object) => void} [options.onChange]  called with everything the UI shows
    * @param {() => void} [options.onDrag]                 the player started turning the board by hand
-   * @param {(name: 'move'|'capture'|'check'|'end') => void} [options.onSound]
+   * @param {(name: 'select'|'move'|'capture'|'promote'|'check'|'end', acted: boolean) => void} [options.onSound]
+   *   acted: an attack or the checkmate scene has already sounded it
+   * @param {(name: string, volume: number, scene: 'attack'|'mate') => void} [options.onTone]  a tone of a scene
+   * @param {() => void} [options.onHush]                 the scene was cut short
    * @param {(move: object) => void} [options.onMove]     a move was made, before its animation
    * @param {(move: object) => void} [options.onSettled]  a move finished its animation
    * @param {(ms: number) => number} [options.thinkTime]  shortens the computer's thinking time to suit the clock
@@ -112,19 +93,21 @@ export class ChessGame {
    * @param {object} [options.saved]                      a game from save(), to carry on with
    */
   constructor(canvas, {
-    onChange = () => {}, onDrag = () => {}, onSound = () => {}, onMove = () => {}, onSettled = () => {},
+    onChange = () => {}, onDrag = () => {}, onSound = () => {}, onTone = () => {}, onHush = () => {}, onMove = () => {}, onSettled = () => {},
     thinkTime = (ms) => ms, settings = {}, saved = null,
   } = {}) {
     this.canvas = canvas;
     this.onChange = onChange;
     this.onDrag = onDrag;
     this.onSound = onSound;
+    this.onTone = onTone;
+    this.onHush = onHush;
     this.onMove = onMove;
     this.onSettled = onSettled;
     this.thinkTime = thinkTime;
     this.settings = {
       confirm: false, autoQueen: false, targets: true, lastMove: true, coords: true, flip: false,
-      speed: 'vua', view: 'nghieng', board: 'go', ...settings,
+      speed: 'vua', view: 'nghieng', material: 'dongho', attacks: true, ...settings,
     };
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
@@ -152,12 +135,19 @@ export class ChessGame {
     this.review = null; // { start, moves, ply } in 'view' mode
     this.player = 'w'; // the side the person plays; null for two players
     this.remote = false; // the other side is a person elsewhere, whose moves the caller plays
+    this.brisk = false; // the game is against the clock: attacks are short and leave the camera alone
     this.level = 'vua'; // a key of LEVELS
     this.pieces = new Map(); // square -> piece group
     this.tweens = [];
+    this.actions = new Set(); // moves still being shown; the rules are always ahead of them
+    this.theatre = null; // acts out captures; loaded after the board
+    this.cinema = null; // the attack or checkmate that has the camera
+    this.mate = null; // the checkmate scene, also after it has ended
+    this.zoom = 0; // how far the camera is on its way to this.closeUp
+    this.closeUp = null;
+    this.waiting = []; // called when the camera is back
     this.ready = false;
     this.disposed = false;
-    this.moving = false;
     this.worker = null; // exists only while the engine is thinking
     this.hint = null; // a move suggested to the player
     this.hinting = false;
@@ -174,26 +164,87 @@ export class ChessGame {
     this.bindInput();
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas.parentElement);
-    canvas.addEventListener('webglcontextrestored', () => this.requestFrame()); // Android may drop it in the background
+    canvas.addEventListener('webglcontextrestored', () => this.repaint()); // Android may drop it in the background
     this.load();
   }
 
-  // Builds one model per step so the page stays responsive.
   async load() {
     // the board coordinates are painted once, so their font has to be there first
-    await document.fonts.load('400 48px Lalezar', 'abcdefgh12345678').catch(() => {});
-    for (const type of 'kqrbnp') {
-      for (const color of 'wb') {
-        if (this.disposed) return;
-        pieceModel(type, color);
-        await new Promise((resolve) => setTimeout(resolve, 30));
-      }
-    }
+    const font = document.fonts.load('400 48px Lalezar', 'abcdefgh12345678').catch(() => {});
+    await Promise.all([this.loadMaterial(), font]);
     if (this.disposed) return;
     this.drawBoard();
     this.ready = true;
     this.resize();
     this.refresh();
+    setTimeout(() => this.openTheatre(), 200);
+  }
+
+  // Loads the pieces of the chosen material. False when another one was chosen meanwhile.
+  async loadMaterial() {
+    const { material } = this.settings;
+    const { sides } = MATERIALS[material];
+    const [w, b] = await Promise.all([loadSide(sides.w), loadSide(sides.b)]);
+    if (this.disposed || material !== this.settings.material) {
+      w.dispose();
+      b.dispose();
+      return false;
+    }
+    const before = this.sets;
+    this.sets = { w, b };
+    this.material = material;
+    PAINT.lastMove.color.copy(plainColor(MATERIALS[material].lastMove));
+    shadowMaterial.color.copy(plainColor(MATERIALS[material].shadow));
+    if (before) { this.placePieces(); before.w.dispose(); before.b.dispose(); }
+    return true;
+  }
+
+  async changeMaterial() {
+    try {
+      if (!await this.loadMaterial()) return;
+    } catch (err) {
+      console.warn('Could not change the material:', err);
+      return;
+    }
+    this.drawBoard();
+    this.openTheatre();
+    this.refresh();
+  }
+
+  async openTheatre() {
+    try {
+      const { AttackStage, Mate } = await import('./attack.js');
+      if (this.disposed) return;
+      this.Mate = Mate;
+      this.endScenes();
+      this.theatre?.dispose();
+      this.theatre = new AttackStage({ renderer: this.renderer, scene: this.scene, camera: this.camera, narrow: this.narrow });
+    } catch (err) {
+      console.warn('Playing without attacks:', err);
+    }
+  }
+
+  // The graphics memory was lost. The full pieces do not keep their pictures, so they are built again.
+  repaint() {
+    if (!this.ready) return;
+    this.drawBoard();
+    this.placePieces();
+    if (this.theatre) this.openTheatre();
+    this.update();
+  }
+
+  createPiece(type, color) {
+    const kind = KINDS[type];
+    const model = this.sets[color].models[kind].clone();
+    if (color === 'w') model.rotation.y = Math.PI;
+    const shadow = new THREE.Mesh(shadowGeometry, shadowMaterial);
+    shadow.scale.setScalar(SHADOW_RADIUS[kind] + 22);
+    shadow.position.set(14, 1.2, -10);
+    shadow.raycast = () => {};
+    const piece = new THREE.Group();
+    piece.add(model, shadow);
+    piece.userData = { type, color, model, p: model }; // `p` is what www/art/het.js calls it
+    return piece;
   }
 
   // Changes any of the settings, at any time.
@@ -201,7 +252,8 @@ export class ChessGame {
     const before = this.settings;
     this.settings = { ...before, ...settings };
     if (!this.ready) return;
-    if (before.board !== this.settings.board || before.coords !== this.settings.coords) this.drawBoard();
+    if (before.material !== this.settings.material) this.changeMaterial();
+    else if (before.coords !== this.settings.coords) this.drawBoard();
     if (before.view !== this.settings.view) this.lookFrom(this.bottom);
     this.pending = null;
     this.update();
@@ -212,7 +264,7 @@ export class ChessGame {
       this.scene.remove(this.board);
       this.board.traverse(({ material }) => { material?.uniforms?.map?.value?.dispose(); material?.dispose(); });
     }
-    this.board = createBoard({ colors: this.settings.board, coordinates: this.settings.coords });
+    this.board = createBoard({ material: this.material, coordinates: this.settings.coords });
     this.scene.add(this.board);
   }
 
@@ -337,7 +389,7 @@ export class ChessGame {
     if (!review) return;
     const to = clamp(ply, 0, review.moves.length);
     this.hint = null;
-    if (to === review.ply + 1 && !this.moving && review.ply >= 0) { // one step on: show it as a move
+    if (to === review.ply + 1 && review.ply >= 0) { // one step on: show it as a move
       review.ply = to;
       this.play(review.moves[to - 1]);
       return;
@@ -449,6 +501,7 @@ export class ChessGame {
 
   dispose() {
     this.disposed = true;
+    this.theatre?.dispose();
     this.stopThinking();
     cancelAnimationFrame(this.frame);
     this.resizeObserver.disconnect();
@@ -500,8 +553,14 @@ export class ChessGame {
     return { title: 'Hòa cờ', note, winner: null };
   }
 
+  // Moves are still being shown. In a game that stops nobody from making the next one.
+  get moving() {
+    return this.actions.size > 0;
+  }
+
   get canPlay() {
-    if (!this.ready || this.moving || this.mode === 'view' || this.locked || this.result) return false;
+    if (!this.ready || this.mode === 'view' || this.locked || this.result) return false;
+    if (this.mode === 'exercise' && this.moving) return false;
     return !this.player || this.chess.turn() === this.player;
   }
 
@@ -536,75 +595,215 @@ export class ChessGame {
     if (piece && piece.color === this.chess.turn() && square !== this.selected) {
       this.selected = square;
       this.targets = this.chess.moves({ square, verbose: true });
+      this.onSound('select', false);
+      this.prepareAttacks(this.targets);
     } else {
       this.clearSelection();
     }
     this.update();
   }
 
+  // Makes a move. The rules, the clock and the next player go on at once; showing it takes a while longer.
   play(request) {
     const captures = this.chess.history({ verbose: true })
       .filter((m) => m.captured && m.color === this.chess.turn()).length;
     const move = this.chess.move(request);
     this.stopThinking();
     this.clearSelection();
-    this.moving = true;
     this.onMove(move);
+
+    const takenOn = move.captured && (move.isEnPassant() ? move.to[0] + move.from[1] : move.to);
+    const style = move.captured ? this.attackStyle(move) : null;
+    // a piece that takes part again has to arrive first
+    const castling = move.isKingsideCastle() || move.isQueensideCastle();
+    const rookFrom = castling && (move.isKingsideCastle() ? 'h' : 'a') + move.to[1];
+    const involved = [move.from, takenOn, rookFrom].map((square) => square && this.pieces.get(square)).filter(Boolean);
+    for (const action of [...this.actions]) {
+      if ((this.cinema && action.run === this.cinema) || (style && action.run) || action.run?.hidden.some((piece) => involved.includes(piece)) ||
+        action.pieces.some((piece) => involved.includes(piece))) this.finishAction(action);
+    }
 
     const piece = this.pieces.get(move.from);
     this.pieces.delete(move.from);
+    const action = { move, style, pieces: [piece], run: null };
+    this.actions.add(action);
+    const [x, z] = squareCenter(move.to);
+    let taken = null, tray = null;
     if (move.captured) {
-      const square = move.isEnPassant() ? move.to[0] + move.from[1] : move.to;
-      const taken = this.pieces.get(square);
-      this.pieces.delete(square);
+      taken = this.pieces.get(takenOn);
+      this.pieces.delete(takenOn);
+      taken.userData.slot = captures;
       this.trayLayer.add(taken); // also removes it from pieceLayer
-      const [x, z] = this.traySpot(taken.userData.color, captures);
-      this.animate(taken, { x, z, scale: TRAY_SCALE, hop: 420, ms: 620 });
+      const [trayX, trayZ] = this.traySpot(taken.userData.color, captures);
+      tray = { x: trayX, z: trayZ, scale: TRAY_SCALE };
     }
     this.pieces.set(move.to, piece);
-    if (move.isKingsideCastle() || move.isQueensideCastle()) {
-      const rank = move.to[1];
-      const [from, to] = move.isKingsideCastle() ? ['h' + rank, 'f' + rank] : ['a' + rank, 'd' + rank];
-      const rook = this.pieces.get(from);
-      this.pieces.delete(from);
+    if (castling) {
+      const to = (move.isKingsideCastle() ? 'f' : 'd') + move.to[1];
+      const rook = this.pieces.get(rookFrom);
+      this.pieces.delete(rookFrom);
       this.pieces.set(to, rook);
-      const [x, z] = squareCenter(to);
-      this.animate(rook, { x, z, hop: 0, ms: 460 });
+      action.pieces.push(rook);
+      const [rookX, rookZ] = squareCenter(to);
+      this.animate(rook, { x: rookX, z: rookZ, hop: 0, ms: 460 });
+    }
+
+    if (style) {
+      action.run = this.theatre.start({
+        attack: this.attackOf(move), piece, taken, to: [x, z], tray, full: style === 'full',
+        others: this.pieceLayer.children.filter((other) => other !== piece),
+        rate: ATTACK_RATE[this.settings.speed], yaw: this.yaw,
+        tone: (name, volume) => this.onTone(name, volume, 'attack'),
+      });
+      if (style === 'full') this.direct(action.run);
+      this.requestFrame();
+    } else {
+      if (taken) this.animate(taken, { ...tray, hop: 420, ms: 620 });
+      const jump = move.piece === 'n' ? { hop: 560, ms: 560 } : { hop: 130, ms: 440 };
+      this.animate(piece, { x, z, ...jump, done: () => this.settle(action) });
     }
     this.update();
+    if (this.mode === 'play' && !this.result) {
+      if (!this.fullAttacks) this.prepareAttacks(this.chess.moves({ verbose: true }));
+      this.playComputer();
+    }
+  }
 
-    const [x, z] = squareCenter(move.to);
-    const jump = move.piece === 'n' ? { hop: 560, ms: 560 } : { hop: 130, ms: 440 };
-    this.animate(piece, {
-      x, z, ...jump,
-      done: () => {
-        this.moving = false;
-        if (move.promotion) {
-          this.pieceLayer.remove(piece);
-          const promoted = createPiece(move.promotion, move.color);
-          promoted.position.set(x, 0, z);
-          this.pieceLayer.add(promoted);
-          this.pieces.set(move.to, promoted);
-        }
-        this.onSound(this.result ? 'end' : this.chess.isCheck() ? 'check' : move.captured ? 'capture' : 'move');
-        if (this.mode === 'play' && !this.player && this.settings.flip && !this.result) this.lookFrom(this.chess.turn());
-        this.update();
-        this.onSettled(move);
-        this.playComputer();
-      },
+  // A move has been shown to its end.
+  settle(action) {
+    if (!this.actions.delete(action)) return;
+    const { move, style, pieces: [piece] } = action;
+    if (this.cinema && this.cinema === action.run) this.direct(null);
+    if (move.promotion) {
+      this.pieceLayer.remove(piece);
+      const promoted = this.createPiece(move.promotion, move.color);
+      const [x, z] = squareCenter(move.to);
+      promoted.position.set(x, 0, z);
+      this.pieceLayer.add(promoted);
+      this.pieces.set(move.to, promoted);
+    }
+    const latest = this.chess.history({ verbose: true }).at(-1)?.after === move.after; // no move was made since
+    const mated = latest && this.mode === 'play' && this.chess.isCheckmate();
+    const scene = mated && this.showMate(move);
+    this.onSound(move.captured ? 'capture' : 'move', !!style);
+    if (move.promotion) this.onSound('promote', false);
+    if (latest && this.result) this.onSound('end', scene);
+    else if (/[+#]$/.test(move.san)) this.onSound('check', false);
+    if (this.mode === 'play' && !this.player && this.settings.flip && !this.result) this.lookFrom(this.chess.turn());
+    this.update();
+    this.onSettled(move);
+  }
+
+  // Jumps to the end of a move that is being shown.
+  finishAction(action) {
+    if (!this.actions.has(action)) return;
+    if (action.mate) { this.mate.finish(); this.endMate(action); return; }
+    if (action.run) { action.run.finish(); this.onHush(); }
+    for (const tween of this.tweens.filter(({ piece }) => action.pieces.includes(piece))) {
+      this.tweens.splice(this.tweens.indexOf(tween), 1);
+      tween.piece.position.set(tween.to.x, 0, tween.to.z);
+      tween.piece.userData.model.position.y = 0;
+    }
+    this.settle(action);
+  }
+
+  // --- attacks and checkmate ---
+  get lively() {
+    return !!this.theatre && this.settings.attacks && !!SPEED[this.settings.speed] && !this.reducedMotion.matches;
+  }
+
+  // At full length only where nobody is waiting: in a game without a clock on one phone.
+  get fullAttacks() {
+    return this.mode === 'play' && !this.brisk && !this.remote;
+  }
+
+  attackOf({ piece, captured, color }) {
+    return { attacker: KINDS[piece], victim: KINDS[captured], side: MATERIALS[this.material].sides[color] };
+  }
+
+  // 'full', 'short', or null for a plain move.
+  attackStyle(move) {
+    if (!this.lively) return null;
+    if (this.fullAttacks) return 'full';
+    return this.theatre.isReady(this.attackOf(move)) ? 'short' : null; // never wait for a short one
+  }
+
+  prepareAttacks(moves) {
+    if (this.lively) this.theatre.prepare(moves.filter((move) => move.captured).map((move) => this.attackOf(move)));
+  }
+
+  // Gives the camera to a scene, or takes it back.
+  direct(scene) {
+    this.cinema = scene;
+    if (scene) this.closeUp = scene.view;
+    else for (const go of this.waiting.splice(0)) go();
+    this.markerLayer.visible = !scene;
+  }
+
+  // True when the scene shows, or its last picture when attacks are off.
+  showMate({ to, color }) {
+    if (!this.theatre) return false;
+    const loser = opponent(color);
+    const [kingOn] = this.chess.findPiece({ type: 'k', color: loser });
+    const attackers = this.chess.attackers(kingOn, color);
+    const from = attackers.includes(to) ? to : attackers[0];
+    const king = this.pieces.get(kingOn), checker = this.pieces.get(from);
+    const { sides } = MATERIALS[this.material];
+    this.mate = new this.Mate({
+      scene: this.scene, camera: this.camera, narrow: this.narrow, king, checker,
+      sides: { king: sides[loser], checker: sides[color] }, kind: KINDS[checker.userData.type],
+      others: this.pieceLayer.children.filter((piece) => piece !== king && piece !== checker),
+      free: (x, z) => Math.abs(x) < SQUARE * 4 && Math.abs(z) < SQUARE * 4 &&
+        !this.pieceLayer.children.some(({ position }) => Math.hypot(position.x - x, position.z - z) < 60),
+      square: SQUARE, yaw: this.yaw, tone: (name, volume) => this.onTone(name, volume, 'mate'),
     });
+    if (!this.lively) { this.mate.finish(); return false; }
+    this.actions.add({ mate: true, pieces: [king, checker], run: this.mate });
+    this.direct(this.mate);
+    this.requestFrame();
+    return true;
+  }
+
+  endMate(action) {
+    if (!this.actions.delete(action)) return;
+    this.direct(null);
+    this.update();
+  }
+
+  // The player has seen enough of the scene. False when there is none.
+  skipScene() {
+    if (!this.cinema || this.cinema.phase === 'return') return false;
+    this.cinema.skip();
+    this.onHush();
+    this.requestFrame();
+    return true;
+  }
+
+  // Drops everything that is being shown, without showing its end.
+  endScenes() {
+    if (this.actions.size && this.theatre?.run) this.onHush();
+    this.actions.clear();
+    this.tweens.length = 0;
+    this.theatre?.run?.finish();
+    if (this.mate) { if (!this.mate.over) this.onHush(); this.mate.clear(); this.mate = null; }
+    if (this.cinema) this.direct(null);
   }
 
   async playComputer() {
-    if (!this.ready || this.moving || this.mode !== 'play' || this.result) return;
+    if (!this.ready || this.mode !== 'play' || this.result) return;
     if (!this.player || this.remote || this.chess.turn() === this.player) return;
     const level = LEVELS[this.level];
-    const move = await this.think({ ...level, ms: this.thinkTime(level.ms) });
+    const move = await this.think({ ...level, ms: this.thinkTime(level.ms) }, async (found) => {
+      const taken = this.chess.get(found.to)?.type; // en passant is rare enough to build on the spot
+      if (taken && this.lively && this.fullAttacks) await this.theatre.ready(this.attackOf({ piece: this.chess.get(found.from).type, captured: taken, color: this.chess.turn() }));
+      if (this.cinema) await new Promise((resolve) => this.waiting.push(resolve)); // let the player's attack end
+    });
     if (move) this.play(move);
   }
 
   // Runs the engine on the current position. Resolves to null when the search was abandoned.
-  async think(options) {
+  // `before` is waited for once the move is known.
+  async think(options, before = null) {
     this.stopEngine();
     const fen = this.chess.fen();
     const search = { fen, options: { ...options, seen: this.positionsSeen() } };
@@ -624,6 +823,8 @@ export class ChessGame {
       move = await findBestMove(fen, { ...search.options, ms: Math.min(options.ms, 800) });
     }
     await pause;
+    const current = () => !this.disposed && this.worker === worker && this.chess.fen() === fen;
+    if (move && before && current()) await before(move);
     if (this.disposed || this.worker !== worker || this.chess.fen() !== fen) return null;
     this.stopEngine();
     return move;
@@ -648,6 +849,11 @@ export class ChessGame {
   // ------------------------------------------------------------- UI state ---
   describe() {
     const { chess, result } = this;
+    if (this.cinema && this.cinema === this.mate) return ['Chiếu hết', 'Chạm vào bàn để bỏ qua'];
+    if (this.cinema) {
+      const { move } = [...this.actions].find(({ run }) => run === this.cinema);
+      return [`${PIECE_NAME[move.piece]} ăn ${PIECE_NAME[move.captured]}`, 'Chạm vào bàn để bỏ qua đòn đánh'];
+    }
     if (result) return [result.title, result.note];
     if (this.promotion) return ['Phong cấp', 'Chọn quân thay cho Tốt'];
     if (this.pending) return ['Xác nhận', `${PIECE_NAME[chess.get(this.pending.from).type]} ${this.pending.from} đến ${this.pending.to}?`];
@@ -684,26 +890,33 @@ export class ChessGame {
       player: this.player,
       level: this.level,
       result: this.moving ? null : this.result,
+      stamp: this.mate?.stamped ? this.result?.note ?? '' : '', // for the seal over the checkmate scene
     });
   }
 
   // ---------------------------------------------------------------- scene ---
-  // Captured pieces stand beside the board, two columns per side.
+  get narrow() {
+    const { clientWidth, clientHeight } = this.canvas.parentElement;
+    return clientWidth < clientHeight * NARROW;
+  }
+
+  // Captured pieces stand beside the board in two columns, or on upright screens in rows before and behind it.
   traySpot(color, index) {
+    const side = color === 'b' ? 1 : -1;
+    if (this.narrow) return [side * (index - (TRAY_ROW - 1) / 2) * 192, side * 1665];
     return [
       SQUARE * 4 + 280 + (index % 2) * 190,
-      (color === 'b' ? 1 : -1) * (1390 - Math.floor(index / 2) * 190),
+      side * (1390 - Math.floor(index / 2) * 190),
     ];
   }
 
   placePieces() {
-    this.tweens.length = 0;
-    this.moving = false;
+    this.endScenes();
     this.pieceLayer.clear();
     this.trayLayer.clear();
     this.pieces.clear();
     for (const { square, type, color } of this.chess.board().flat().filter(Boolean)) {
-      const piece = createPiece(type, color);
+      const piece = this.createPiece(type, color);
       const [x, z] = squareCenter(square);
       piece.position.set(x, 0, z);
       this.pieceLayer.add(piece);
@@ -713,8 +926,9 @@ export class ChessGame {
     for (const move of this.chess.history({ verbose: true })) {
       if (!move.captured) continue;
       const color = opponent(move.color);
-      const piece = createPiece(move.captured, color);
-      const [x, z] = this.traySpot(color, taken[color]++);
+      const piece = this.createPiece(move.captured, color);
+      const [x, z] = this.traySpot(color, taken[color]);
+      piece.userData.slot = taken[color]++;
       piece.position.set(x, 0, z);
       piece.scale.setScalar(TRAY_SCALE);
       this.trayLayer.add(piece);
@@ -794,6 +1008,20 @@ export class ChessGame {
     for (const done of finished) done();
   }
 
+  stepScenes(dt) {
+    for (const action of [...this.actions]) {
+      if (!action.run) continue;
+      const stamped = action.run.stamped;
+      const going = action.run.step(dt);
+      if (action.mate) {
+        if (!going) this.endMate(action);
+        else if (stamped !== action.run.stamped) this.notify();
+      } else if (!going) this.settle(action);
+    }
+    if (this.cinema) this.zoom = this.cinema.zoom;
+    else if (this.zoom) this.zoom = this.zoom < 0.003 ? 0 : this.zoom * Math.exp(-dt / 110);
+  }
+
   requestFrame() {
     if (this.frame || this.disposed) return;
     if (performance.now() - this.lastTime > 80) this.lastTime = performance.now(); // was idle
@@ -816,23 +1044,43 @@ export class ChessGame {
       }
     }
     this.stepTweens(dt);
+    this.stepScenes(dt);
     this.render();
-    if (this.cameraGoal || this.tweens.length) this.requestFrame();
+    if (this.cameraGoal || this.tweens.length || this.zoom || [...this.actions].some(({ run }) => run)) this.requestFrame();
   }
 
   render() {
-    const { yaw, pitch, camera } = this;
+    const { camera } = this;
     // step back on narrow screens, and at diagonal angles where the board is widest
     const narrow = camera.aspect < NARROW;
-    const distance = Math.max(7400, (narrow ? 8500 : 10100) / camera.aspect) * (1 + 0.36 * Math.abs(Math.sin(2 * yaw)));
-    const centerX = narrow ? 0 : 210; // leaves room for the captured pieces
-    this.trayLayer.visible = !narrow;
+    let distance = Math.max(7400, (narrow ? 8500 : 10100) / camera.aspect) * (1 + 0.36 * Math.abs(Math.sin(2 * this.yaw)));
+    let { yaw, pitch } = this;
+    let x = narrow ? 0 : 210, y = 20, z = 0; // off the middle, it leaves room for the captured pieces
+    if (this.zoom) {
+      const { closeUp, zoom } = this;
+      const mix = (from, to) => from + (to - from) * zoom;
+      const turns = Math.round((closeUp.yaw - yaw) / (2 * Math.PI)) * 2 * Math.PI;
+      distance = mix(distance, closeUp.distance);
+      yaw = mix(yaw, closeUp.yaw - turns);
+      pitch = mix(pitch, closeUp.pitch);
+      x = mix(x, closeUp.x);
+      y = mix(y, closeUp.y);
+      z = mix(z, closeUp.z);
+    }
     camera.position.set(
-      distance * Math.sin(yaw) * Math.cos(pitch) + centerX,
-      20 + distance * Math.sin(pitch),
-      distance * Math.cos(yaw) * Math.cos(pitch),
+      distance * Math.sin(yaw) * Math.cos(pitch) + x,
+      y + distance * Math.sin(pitch),
+      distance * Math.cos(yaw) * Math.cos(pitch) + z,
     );
-    camera.lookAt(centerX, 20, 0);
+    camera.lookAt(x, y, z);
+    camera.updateMatrixWorld();
+    for (const { run } of this.actions) run?.draw(camera);
+    const shake = this.cinema?.shake;
+    if (shake) {
+      const now = performance.now();
+      camera.position.x += Math.sin(now * 0.14) * shake * 0.6;
+      camera.position.y += Math.cos(now * 0.173) * shake;
+    }
     this.renderer.render(this.scene, camera);
   }
 
@@ -843,6 +1091,10 @@ export class ChessGame {
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    for (const piece of this.trayLayer.children) {
+      const [x, z] = this.traySpot(piece.userData.color, piece.userData.slot);
+      piece.position.set(x, 0, z);
+    }
     this.render();
   }
 
@@ -938,7 +1190,7 @@ export class ChessGame {
       const wasClick = press && !press.dragging;
       press = null;
       canvas.style.cursor = 'grab';
-      if (!wasClick) return;
+      if (!wasClick || this.skipScene()) return;
       this.cursor = null;
       this.tap(this.pick(event));
     });
@@ -947,6 +1199,7 @@ export class ChessGame {
   }
 
   onKey(event) {
+    if (['Escape', 'Enter', ' '].includes(event.key) && this.skipScene()) { event.preventDefault(); return; }
     const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[event.key];
     if (step) {
       const side = Math.cos(this.yaw) < 0 ? -1 : 1; // arrows follow the screen, not the board

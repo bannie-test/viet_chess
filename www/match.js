@@ -3,7 +3,7 @@
 
 import { Room } from './online.js';
 import { canMate } from './clock.js';
-import { TEAM_NAME } from './game.js';
+import { TEAM_NAME } from './materials.js';
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const other = (side) => (side === 'w' ? 'b' : 'w');
@@ -49,7 +49,6 @@ export class Match {
   sync() {
     const { view, game } = this;
     if (this.shown !== view.game) { this.show(); return; }
-    if (game.moving) return; // comes back when the move has settled
     const { played } = this;
     const { moves } = view;
     const agree = moves.slice(0, played.length).every((move, i) => move === played[i]);

@@ -6,14 +6,15 @@ import { Clock, canMate, formatTime } from './clock.js';
 import { INTRO, PIECE_LESSONS, RULE_LESSONS } from './lessons.js';
 import { PUZZLES } from './puzzles.js';
 import { GRADES, analyse, toPgn } from './review.js';
+import { TEAM_NAME, nameSides, renameSides } from './materials.js';
 import { createRoom, joinRoom } from './online.js';
+import { Opening } from './opening.js';
 import { DEFAULTS, loadSettings, renderSettings, store } from './settings.js';
 import { Sound } from './sound.js';
 import { Trainer } from './trainer.js';
 
 const $ = (id) => document.getElementById(id);
 const LEVEL_NAME = { de: 'Dễ', vua: 'Vừa', kho: 'Khó', ratkho: 'Rất khó' };
-const TEAM_NAME = { w: 'Son', b: 'Chàm' };
 const PIECE_VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9 };
 const HISTORY_SIZE = 50;
 const LOW_TIME = 10000;
@@ -74,7 +75,7 @@ let trail = []; // open screens, the visible one last; empty when the board is s
 function showTrail() {
   const top = trail.at(-1);
   for (const id of SCREENS) $(id).hidden = id !== top;
-  $('app').inert = !!top;
+  $('app').inert = !!top || !window.opening.revealed;
   runClock();
 }
 function open(id) {
@@ -126,7 +127,11 @@ const darkPhone = matchMedia('(prefers-color-scheme: dark)');
 
 function applySettings() {
   const dark = settings.theme === 'toi' || (settings.theme === 'may' && darkPhone.matches);
-  document.documentElement.dataset.theme = dark ? 'toi' : 'sang';
+  const { material } = settings;
+  Object.assign(document.documentElement.dataset, { theme: dark ? 'toi' : 'sang', material });
+  nameSides(material);
+  for (const el of document.querySelectorAll('[data-side]')) el.textContent = TEAM_NAME[el.dataset.side];
+  for (const img of document.querySelectorAll('[data-board]')) if (!img.src.endsWith(`ban-co-${material}.webp`)) img.src = `ban-co-${material}.webp`;
   document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--ground').trim();
   if (native) SystemBars.setStyle({ style: dark ? SystemBarsStyle.Dark : SystemBarsStyle.Light }).catch(() => {});
   sound.volume = settings.volume / 100;
@@ -159,12 +164,15 @@ const ads = new Ads({
 });
 $('adOptions').addEventListener('click', () => ads.showPrivacyOptions());
 
-const SOUND_SETTING = { move: 'soundMove', capture: 'soundMove', check: 'soundCheck', end: 'soundEnd', time: 'soundTime' };
+const SOUND_SETTING = {
+  select: 'soundMove', move: 'soundMove', capture: 'soundMove', promote: 'soundMove', check: 'soundCheck', end: 'soundEnd', time: 'soundTime',
+};
 const VIBRATION = { move: 12, capture: 28, check: [25, 50, 25], end: [40, 60, 90], time: 30 };
-function play(name) {
-  if (settings[SOUND_SETTING[name]]) sound.play(name);
+// acted: the sound was already part of an attack or of the checkmate scene
+function play(name, acted = false) {
+  if (settings[SOUND_SETTING[name]] && !acted) sound.play(name);
   // browsers complain about vibrating before the first touch
-  if (settings.vibrate && navigator.userActivation?.hasBeenActive) navigator.vibrate?.(VIBRATION[name]);
+  if (VIBRATION[name] && settings.vibrate && navigator.userActivation?.hasBeenActive) navigator.vibrate?.(VIBRATION[name]);
 }
 
 // --------------------------------------------------------- the game's report ---
@@ -178,6 +186,8 @@ function onChange(next) {
   $('promotion').hidden = !state.promoting;
   $('confirm').hidden = !state.confirming;
   if (state.confirming) setText($('confirmText'), state.note);
+  $('seal').hidden = !state.stamp || $('result').open;
+  setText($('sealNote'), state.stamp);
   renderSeats();
   if (state.mode === 'play') renderPlay();
   if (state.mode === 'view') renderReview();
@@ -327,13 +337,14 @@ function record() {
   setText($('resultNote'), note);
   $('rematch').textContent = entry.player ? 'Đấu lại, đổi bên' : 'Đấu lại';
   // let the last move be seen first
-  setTimeout(() => { if (state.result && state.mode === 'play' && !trail.length && !$('result').open) $('result').showModal(); }, 900);
+  setTimeout(() => { if (state.result && state.mode === 'play' && !trail.length && !$('result').open) { $('result').showModal(); $('seal').hidden = true; } }, 900);
 }
 
 async function startGame({ player, level, minutes, increment }) {
   if (state.mode === 'play' && state.result) await ads.betweenGames(); // only after a finished game
   trainer.close();
   clock = new Clock({ minutes, increment });
+  game.brisk = clock.limited;
   warned = false;
   drawAsked = -Infinity;
   playing = true;
@@ -346,6 +357,7 @@ function resumeGame() {
   if (!saved) return;
   trainer.close();
   clock = new Clock(saved.clock);
+  game.brisk = clock.limited;
   warned = false;
   drawAsked = -Infinity;
   playing = true;
@@ -708,8 +720,8 @@ async function openPuzzle(index) {
 function showLesson(view) {
   lessonView = view;
   setText($('heading'), view.heading);
-  setText($('coach'), view.text);
-  setText($('verdict'), view.verdict);
+  setText($('coach'), renameSides(view.text));
+  setText($('verdict'), renameSides(view.verdict));
   $('verdict').classList.toggle('right', view.right);
   $('steps').hidden = !view.steps;
   $('steps').replaceChildren(...(view.steps || []).map((done) => make('i', { className: done ? 'done' : '' })));
@@ -788,14 +800,14 @@ function renderReview() {
     button.disabled = forward ? ply === review.moves.length : ply === 0;
   }
   const move = ply && analysis?.moves[ply - 1];
-  let note = ply === review.moves.length ? `${reviewed.title}. ${reviewed.note}` : ply ? `Sau nước ${Math.ceil(ply / 2)} của phe ${TEAM_NAME[state.turn === 'w' ? 'b' : 'w']}` : 'Đầu ván';
+  let note = ply === review.moves.length ? renameSides(`${reviewed.title}. ${reviewed.note}`) : ply ? `Sau nước ${Math.ceil(ply / 2)} của phe ${TEAM_NAME[state.turn === 'w' ? 'b' : 'w']}` : 'Đầu ván';
   if (move) note = GRADES[move.grade].label + (['best', 'good'].includes(move.grade) ? '' : `. Nên đi ${localName(move.bestSan)}`);
   if (!analysing) setText($('reviewNote'), note);
   $('balance').hidden = !analysis;
   if (analysis) {
     const score = analysis.scores[ply];
     $('balance').firstElementChild.style.width = `${50 + 50 * Math.tanh(score / 450)}%`;
-    $('balance').setAttribute('aria-label', Math.abs(score) < 50 ? 'Thế cờ cân bằng' : `Phe ${score > 0 ? 'Son' : 'Chàm'} đang hơn`);
+    $('balance').setAttribute('aria-label', Math.abs(score) < 50 ? 'Thế cờ cân bằng' : `Phe ${TEAM_NAME[score > 0 ? 'w' : 'b']} đang hơn`);
   }
 }
 
@@ -850,7 +862,7 @@ function renderCounts() {
   const count = (grade, side) => analysis.moves.filter((move, i) => move.grade === grade && (i + first) % 2 === side).length;
   $('counts').hidden = false;
   $('counts').replaceChildren(
-    ...['', 'Son', 'Chàm'].map((text) => make('span', { textContent: text })),
+    ...['', TEAM_NAME.w, TEAM_NAME.b].map((text) => make('span', { textContent: text })),
     ...Object.entries(GRADES).flatMap(([grade, { label, mark }]) => [
       make('span', { textContent: mark ? `${label} ${mark}` : label }),
       make('span', { textContent: count(grade, 0) }), make('span', { textContent: count(grade, 1) }),
@@ -875,6 +887,22 @@ if (native) {
 
 // ------------------------------------------------------------------- start ---
 applySettings();
+{
+  const chosen = store.read('setup') ?? {};
+  const setSide = (side) => store.write('setup', { ...store.read('setup'), opponent: side ? 'may' : 'nguoi', ...(side && { color: side }) });
+  window.opening = new Opening($('opening'), { // like window.game, handy for scripts
+    material: settings.material,
+    side: chosen.opponent === 'nguoi' ? null : chosen.color === 'b' ? 'b' : 'w',
+    onMaterial: (material) => {
+      settings = { ...settings, material };
+      store.write('settings', settings);
+      applySettings();
+    },
+    onSide: (side) => { setSide(side); if (trail.at(-1) === 'home') renderHome(); },
+    onDrum: (late) => { if (settings.volume) sound.drum(late); },
+    onLeave: () => showTrail(),
+  });
+}
 const firstVisit = !store.read('introSeen') && !store.read('game');
 if (firstVisit) showBoard(); else open('home');
 
@@ -889,6 +917,8 @@ const gameReady = (async () => {
         onChange: (next) => { onChange(next); if (next.ready) resolve(); },
         onDrag: () => trainer?.dragged(),
         onSound: play,
+        onTone: (name, volume, scene) => { if (settings[scene === 'mate' ? 'soundEnd' : 'soundMove']) sound.tone(name, volume, true); },
+        onHush: () => sound.hush(),
         onMove: (move) => {
           if (clock.side === move.color) clock.press(move.color);
           if (!game.remote) return;

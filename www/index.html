@@ -53,8 +53,9 @@
   <div class="seat" id="seatTop"></div>
 
   <div id="stage">
-    <img src="ban-co.webp" alt="Bàn cờ vua Đông Hồ với quân Son và quân Chàm đã xếp sẵn">
+    <img data-board alt="Bàn cờ vua đã xếp đủ quân">
     <canvas id="board" tabindex="0" aria-label="Bàn cờ. Dùng phím mũi tên để di chuyển ô, Enter để chọn quân và đi."></canvas>
+    <div id="seal" aria-hidden="true" hidden><div><div><b>Chiếu hết</b><span id="sealNote"></span></div></div></div>
     <div class="ask" id="promotion" role="group" aria-label="Phong cấp thành" hidden>
       <button type="button" class="plain-button" data-promote="q">Hậu</button>
       <button type="button" class="plain-button" data-promote="r">Xe</button>
@@ -126,7 +127,7 @@
   <div class="home">
     <div class="banner">
       <h1>Cờ vua<br>Đông Hồ</h1>
-      <img class="cover" src="ban-co.webp" alt="">
+      <img class="cover" data-board alt="">
     </div>
     <div class="form">
       <button type="button" class="resume" id="resume" hidden><svg aria-hidden="true"><use href="#i-next"/></svg><span><span id="resumeTitle">Chơi tiếp</span><small id="resumeNote"></small></span></button>
@@ -148,8 +149,8 @@
         </fieldset>
         <fieldset class="field" id="colorField"><legend>Bạn cầm quân</legend>
           <div class="segments">
-            <label><input type="radio" name="color" value="w"><span>Son</span></label>
-            <label><input type="radio" name="color" value="b"><span>Chàm</span></label>
+            <label><input type="radio" name="color" value="w"><span data-side="w">Son</span></label>
+            <label><input type="radio" name="color" value="b"><span data-side="b">Chàm</span></label>
             <label><input type="radio" name="color" value="random"><span>Ngẫu nhiên</span></label>
           </div>
         </fieldset>
@@ -244,6 +245,8 @@
     <button type="button" class="plain-button" id="questionNo"></button>
   </div>
 </dialog>
+
+<section id="opening" aria-label="Màn mở đầu" hidden></section>
 
 <p id="toast" role="status" hidden></p>
 

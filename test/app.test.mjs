@@ -51,7 +51,7 @@ async function connect(context, rooms) {
 
 // Opens the game and hands `play` some helpers; also fails on page errors and requests to other hosts.
 async function open(options, play) {
-  const { init, rooms, store = {}, start = 'may', ...page } = options;
+  const { init, rooms, store = {}, start = 'may', opening, ...page } = options;
   const context = await browser.newContext(page);
   // keep what the page stores across reloads, but begin with `store`
   await context.addInitScript((values) => {
@@ -66,9 +66,11 @@ async function open(options, play) {
   p.on('pageerror', (err) => problems.push(err.message));
   p.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/GL Driver|GPU stall/.test(m.text())) problems.push(m.text()); });
   p.on('request', (r) => { if (!/^(data|blob):/.test(r.url()) && !r.url().startsWith(base) && !(rooms && r.url().startsWith(ROOMS))) problems.push('external ' + r.url()); });
-  const ready = () => p.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 20000 });
+  const loaded = () => p.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 20000 });
+  // beats the drum of the opening screen, and does not wait for it
+  const ready = async () => { await loaded(); await p.click('.drum'); await p.evaluate(() => opening.close()); };
   await p.goto(base);
-  await ready();
+  if (opening) await loaded(); else await ready();
   const choose = (name, value) => p.check(`#setup input[name=${name}][value="${value}"]`, { force: true });
   if (start) { await choose('opponent', start); await p.click('#start'); }
   const moves = () => p.evaluate(() => game.chess.history());
@@ -247,7 +249,7 @@ describe('game', { concurrency: 3 }, () => {
     await p.click('.bar [data-open=settings]');
     for (const key of ['confirm', 'autoQueen', 'flip', 'targets']) await p.click(`[data-setting=${key}]`);
     await p.check('input[name=set-theme][value=toi]', { force: true });
-    await p.check('input[name=set-board][value=cham]', { force: true });
+    await p.check('input[name=set-material][value=gom]', { force: true });
     await p.check('input[name=set-speed][value=tat]', { force: true });
     await p.click('#settings [data-back]');
     await tap('e2', 'e4');
@@ -266,7 +268,7 @@ describe('game', { concurrency: 3 }, () => {
     await p.reload();
     await ready();
     assert.equal(await p.getAttribute('html', 'data-theme'), 'toi');
-    assert.equal(await p.evaluate(() => game.settings.board), 'cham');
+    assert.equal(await p.evaluate(() => game.material), 'gom');
     await p.click('#home [data-open=settings]');
     await p.click('#resetSettings');
     assert.equal(await p.getAttribute('html', 'data-theme'), 'sang');
@@ -308,6 +310,91 @@ describe('game', { concurrency: 3 }, () => {
       }
     }));
   }
+});
+
+describe('attacks', { concurrency: 2 }, () => {
+  const TAKES = 'r3k2r/ppp2ppp/8/3q4/8/2N5/PPP2PPP/R3K2R w KQkq - 0 1';
+  const theatre = (p) => p.waitForFunction(() => game.theatre, null, { timeout: 20000 });
+
+  test('the opening screen sets the side and the material, and leads home once', () => open({ start: null, opening: true }, async ({ p, saved }) => {
+    assert.ok(await p.evaluate(() => document.getElementById('home').inert || document.getElementById('app').inert));
+    await p.click('.sides [data-value=b]');
+    await p.click('.materials [data-value=sonmai]');
+    assert.equal(await p.textContent('.sides [data-value=b]'), 'Cầm Đen');
+    await p.click('.drum');
+    await p.waitForFunction(() => document.getElementById('opening').hidden);
+    assert.ok(await p.isChecked('#setup input[name=color][value=b]'));
+    assert.equal((await saved('settings')).material, 'sonmai');
+    await p.waitForFunction(() => game.material === 'sonmai');
+    await p.click('#start');
+    assert.match(await p.textContent('#title'), /Đỏ|Đen/);
+  }));
+
+  test('the other side can move while a move is still being shown', () => open({ start: 'nguoi' }, async ({ p, tap, moves, inSync }) => {
+    await tap('e2', 'e4', 'd7', 'd5');
+    assert.deepEqual(await moves(), ['e4', 'd5']);
+    assert.equal(await p.evaluate(() => game.actions.size), 2);
+    await tap('e4', 'd5', 'd8', 'd5'); // both take part in the move before
+    assert.deepEqual(await moves(), ['e4', 'd5', 'exd5', 'Qxd5']);
+    await p.waitForFunction(() => !game.moving, null, { timeout: 30000 });
+    assert.ok(await inSync());
+    assert.deepEqual(await p.evaluate(() => [...game.pieceLayer.children, ...game.trayLayer.children].map((x) => x.visible)), Array(32).fill(true));
+  }));
+
+  test('a game without a clock shows the attack in full, and a tap skips it', () => open({ start: 'nguoi' }, async ({ p, tap, load, inSync }) => {
+    await theatre(p);
+    await load(TAKES);
+    await tap('c3', 'd5');
+    assert.equal(await p.textContent('#title'), 'Mã ăn Hậu');
+    await p.waitForFunction(() => game.cinema?.phase === 'strike' && game.zoom > 0.9, null, { timeout: 30000 });
+    await p.click('#board');
+    await p.waitForFunction(() => !game.moving && !game.zoom, null, { timeout: 20000 });
+    assert.ok(await inSync());
+    assert.equal(await p.evaluate(() => game.trayLayer.children.length), 1);
+    await p.click('#undo');
+    assert.ok(await inSync());
+  }));
+
+  test('against the clock the attack is short and the camera stays', () => open({ start: null }, async ({ p, choose, tap, load, moves, inSync }) => {
+    await theatre(p);
+    await choose('opponent', 'nguoi');
+    await choose('time', '5+0');
+    await p.click('#start');
+    await load(TAKES);
+    await p.evaluate(() => { game.prepareAttacks(game.chess.moves({ verbose: true })); });
+    await p.waitForFunction(() => game.theatre.isReady({ attacker: 'ma', victim: 'hau', side: 'son' }), null, { timeout: 30000 });
+    await tap('c3', 'd5');
+    const length = await p.evaluate(() => { const [{ run }] = game.actions; return run.approach + run.act.dai / run.rate * 1000; });
+    assert.ok(length < 1000, `took ${length} ms`);
+    assert.equal(await p.evaluate(() => game.cinema), null);
+    await tap('e8', 'd7');
+    assert.equal((await moves()).length, 2);
+    await p.waitForFunction(() => !game.moving, null, { timeout: 20000 });
+    assert.ok(await inSync());
+  }));
+
+  test('checkmate is acted out before the result, and cleared for the next game', () => open({ start: 'nguoi' }, async ({ p, tap, load, inSync }) => {
+    await theatre(p);
+    await load(NEAR_MATE);
+    await tap('a1', 'a8');
+    await p.waitForFunction(() => game.mate && game.cinema === game.mate, null, { timeout: 20000 });
+    assert.ok(!(await p.isVisible('#result')));
+    await p.waitForSelector('#seal:not([hidden])', { timeout: 60000 });
+    assert.equal(await p.textContent('#sealNote'), 'Phe Son thắng');
+    await p.waitForSelector('#result[open]', { timeout: 60000 });
+    await p.click('#result .stack button');
+    await p.waitForFunction(() => !game.mate);
+    assert.ok(await inSync());
+  }));
+
+  test('can be turned off', () => open({ start: 'nguoi', store: { settings: { attacks: false } } }, async ({ p, tap, load, inSync }) => {
+    await theatre(p);
+    await load(TAKES);
+    await tap('c3', 'd5');
+    assert.equal(await p.evaluate(() => game.cinema), null);
+    await p.waitForFunction(() => !game.moving);
+    assert.ok(await inSync());
+  }));
 });
 
 describe('learning', { concurrency: 3 }, () => {
