@@ -119,11 +119,12 @@ export const ENGLISH = {
   'Câu {n}, đã giải, {stars} sao': ({ n, stars }) => `Puzzle ${n}, solved, ${count(stars, 'star')}`, 'Câu {n}, chưa giải': 'Puzzle {n}, not solved',
   'Đã giải {n} trên {all} câu. Giải ngay lần đầu, không cần gợi ý, được ba sao.': 'Solved {n} of {all}. Solve one at the first try, without a hint, for three stars.',
   'Chiếu hết trong {n} nước': 'Mate in {n}', 'Câu {n}, đang khóa': 'Puzzle {n}, locked',
-  'Câu có ổ khóa mở bằng một quảng cáo ngắn. Đã mở thì chơi lại lúc nào cũng được.': 'A puzzle with a lock opens with one short ad, and then stays open.',
-  'Mở khóa câu {n}?': 'Unlock puzzle {n}?', 'Xem hết một quảng cáo ngắn để mở câu này.': 'Watch one short ad to the end to open this puzzle.',
-  'Xem quảng cáo': 'Watch the ad', 'Để sau': 'Not now', 'Đang tải quảng cáo': 'Loading the ad', 'Đã mở khóa câu {n}': 'Puzzle {n} is open',
+  'Mỗi quảng cáo ngắn mở {n} câu có ổ khóa. Đã mở thì chơi lại lúc nào cũng được.': ({ n }) => `One short ad opens ${count(n, 'locked puzzle')}, and they stay open.`,
+  'Mở khóa câu {list}?': ({ n }) => `Unlock ${n === 1 ? 'puzzle' : 'puzzles'} {list}?`,
+  'Xem hết một quảng cáo ngắn để mở {n} câu này.': ({ n }) => `Watch one short ad to the end to open ${n === 1 ? 'this puzzle' : `these ${n} puzzles`}.`,
+  'Xem quảng cáo': 'Watch the ad', 'Để sau': 'Not now', 'Đang tải quảng cáo': 'Loading the ad', 'Đã mở khóa câu {list}': 'Unlocked: {list}',
   'Chưa có quảng cáo để xem. Hãy kiểm tra mạng rồi thử lại sau ít phút.': 'There is no ad to watch yet. Check your connection and try again in a few minutes.',
-  'Cần xem hết quảng cáo để mở câu này': 'Watch the ad to the end to open this puzzle',
+  'Cần xem hết quảng cáo để mở khóa': 'Watch the ad to the end to unlock',
 
   // --- past games and the review ---
   'Hòa': 'Draw', 'Bạn thắng': 'You won', 'Đối thủ thắng': 'Your opponent won', 'Máy thắng': 'The computer won', 'Phe {side} thắng': '{side} won',

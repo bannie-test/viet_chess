@@ -20,7 +20,7 @@ android {
     defaultConfig {
         applicationId "com.bannie.cosplayedchess"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 3
+        versionCode 4
         versionName "1.0.2"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {

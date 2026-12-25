@@ -789,23 +789,26 @@ function renderLessons() {
   );
 }
 
-// From number ADS.freePuzzles + 1 on, each puzzle is unlocked with a rewarded ad. Without ads nothing is locked.
+// From number ADS.freePuzzles + 1 on, puzzles are unlocked with rewarded ads. Without ads nothing is locked.
 const locked = (index) => ads.available && index >= ADS.freePuzzles
   && !store.read('puzzles')?.[index] && !store.read('unlocked')?.[index];
 
-// Offers the ad. Resolves to whether the puzzle is open now.
+// Offers the ad, which opens this puzzle and the next locked ones. Resolves to whether the puzzle is open now.
 async function unlock(index) {
   if (!locked(index)) return true;
+  const all = [...PUZZLES.keys()].filter(locked);
+  const found = [...all.filter((i) => i >= index), ...all.filter((i) => i < index)].slice(0, ADS.puzzlesPerAd);
+  const names = { n: found.length, list: found.map((i) => i + 1).join(', ') };
   ads.prepareReward(); // it loads while the player reads
-  if (!await ask(t('Mở khóa câu {n}?', { n: index + 1 }), t('Xem hết một quảng cáo ngắn để mở câu này.'), t('Xem quảng cáo'), t('Để sau'))) return false;
+  if (!await ask(t('Mở khóa câu {list}?', names), t('Xem hết một quảng cáo ngắn để mở {n} câu này.', names), t('Xem quảng cáo'), t('Để sau'))) return false;
   toast(t('Đang tải quảng cáo'));
   const outcome = await ads.reward();
   if (outcome === 'earned') {
-    store.write('unlocked', { ...store.read('unlocked'), [index]: true });
-    toast(t('Đã mở khóa câu {n}', { n: index + 1 }));
+    store.write('unlocked', { ...store.read('unlocked'), ...Object.fromEntries(found.map((i) => [i, true])) });
+    toast(t('Đã mở khóa câu {list}', names));
     return true;
   }
-  toast(t(outcome === 'none' ? 'Chưa có quảng cáo để xem. Hãy kiểm tra mạng rồi thử lại sau ít phút.' : 'Cần xem hết quảng cáo để mở câu này'));
+  toast(t(outcome === 'none' ? 'Chưa có quảng cáo để xem. Hãy kiểm tra mạng rồi thử lại sau ít phút.' : 'Cần xem hết quảng cáo để mở khóa'));
   return false;
 }
 
@@ -824,7 +827,7 @@ function renderPuzzles() {
     })));
   $('puzzleList').replaceChildren(
     make('p', { textContent: t('Đã giải {n} trên {all} câu. Giải ngay lần đầu, không cần gợi ý, được ba sao.', { n: Object.keys(solved).length, all: PUZZLES.length }) }),
-    ...(PUZZLES.some((_, i) => locked(i)) ? [make('p', { textContent: t('Câu có ổ khóa mở bằng một quảng cáo ngắn. Đã mở thì chơi lại lúc nào cũng được.') })] : []),
+    ...(PUZZLES.some((_, i) => locked(i)) ? [make('p', { textContent: t('Mỗi quảng cáo ngắn mở {n} câu có ổ khóa. Đã mở thì chơi lại lúc nào cũng được.', { n: ADS.puzzlesPerAd }) })] : []),
     ...[1, 2, 3, 4, 5].map((moves) => card(t('Chiếu hết trong {n} nước', { n: moves }), moves)),
   );
 }

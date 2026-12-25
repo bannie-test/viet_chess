@@ -1035,7 +1035,7 @@ describe('ads', { concurrency: 3 }, () => {
     await p.waitForFunction(() => adCalls.includes('showBanner'));
   }));
 
-  test('puzzles from number 10 on open with a rewarded ad, for good', () => open({ start: null, init: fakeAndroid, store: { puzzles: { 11: 1 } } }, async ({ p, ready, saved }) => {
+  test('puzzles from number 10 on open three at a time with a rewarded ad, for good', () => open({ start: null, init: fakeAndroid, store: { puzzles: { 11: 1 } } }, async ({ p, ready, saved }) => {
     await asAndroid({ p, ready });
     const puzzle = (n) => p.locator('#puzzleList button').nth(n - 1);
     const shows = () => p.evaluate(() => adCalls.filter((call) => call === 'showRewarded').length);
@@ -1044,6 +1044,7 @@ describe('ads', { concurrency: 3 }, () => {
     await puzzle(9).click();
     await p.click('#leave');
     await puzzle(10).click();
+    assert.equal(await p.textContent('#questionTitle'), 'Mở khóa câu 10, 11, 13?');
     await p.click('#questionNo');
     assert.ok(await p.isVisible('#puzzles'));
     await p.evaluate(() => { window.watchToEnd = false; });
@@ -1057,12 +1058,17 @@ describe('ads', { concurrency: 3 }, () => {
     await p.click('#questionYes');
     await p.waitForSelector('#puzzles', { state: 'hidden' });
     assert.equal(await p.textContent('#heading'), 'Câu đố 10');
-    assert.deepEqual(await saved('unlocked'), { 9: true });
+    assert.deepEqual(await saved('unlocked'), { 9: true, 10: true, 12: true });
     await p.click('#leave');
     const before = await shows();
-    await puzzle(10).click(); // open from now on
+    await puzzle(13).click(); // open from now on
     assert.ok(!(await p.isVisible('#puzzles')));
     assert.equal(await shows(), before);
+    await p.click('#leave');
+    await puzzle(100).click(); // the last one: the first locked ones come with it
+    await p.click('#questionYes');
+    await p.waitForSelector('#puzzles', { state: 'hidden' });
+    assert.deepEqual(Object.keys(await saved('unlocked')).map(Number), [9, 10, 12, 13, 14, 99]);
   }));
 
   test('a locked puzzle says so when there is no ad', () => open({ start: null, init: fakeAndroid }, async ({ p, ready }) => {

@@ -14,8 +14,9 @@ export const ADS = {
   rewardedId: 'ca-app-pub-3940256099942544/5224354917',
   // Quảng cáo toàn màn hình chỉ hiện giữa hai ván, sau ván đã chơi xong
   interstitialMinMinutes: 3,
-  // Số câu đố mở sẵn. Mỗi câu sau đó mở bằng một quảng cáo có thưởng, và mở luôn từ đó về sau
+  // Số câu đố mở sẵn. Các câu sau đó mở bằng quảng cáo có thưởng, mỗi quảng cáo mở puzzlesPerAd câu, và mở luôn
   freePuzzles: 9,
+  puzzlesPerAd: 3,
 };
 
 // Máy chủ phòng chơi (Supabase). Khóa này là khóa công khai, được phép nằm trong ứng dụng;
