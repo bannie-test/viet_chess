@@ -11,7 +11,7 @@ export const ENGLISH = {
   'Son': 'Red', 'Chàm': 'Indigo', 'Lam': 'Blue', 'Nâu': 'Brown', 'Đỏ': 'Red', 'Đen': 'Black',
   'Dễ': 'Easy', 'Vừa': 'Medium', 'Khó': 'Hard', 'Rất khó': 'Expert',
   'Cờ vua 3d - trang phục dân gian': 'Cosplayed Chess', 'Cờ vua 3d': 'Cosplayed Chess', 'Trang phục dân gian': 'Vietnamese folk costumes',
-  'Cosplayed Chess, bản 1.0.0': 'Version 1.0.0', 'Người làm: Bannie (solo dev)': 'Made by Bannie (solo dev)',
+  'Cosplayed Chess, bản 1.0.1': 'Version 1.0.1', 'Người làm: Bannie (solo dev)': 'Made by Bannie (solo dev)',
 
   // --- opening and home ---
   'Màn mở đầu': 'Opening screen', 'Vào chơi': 'Play', 'Chọn phe': 'Choose a side', 'Hai người': 'Two players', 'Cầm {side}': 'Play {side}',
