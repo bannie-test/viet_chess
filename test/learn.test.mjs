@@ -31,8 +31,8 @@ test('every lesson step is solved by its solution', () => {
 
 const mates = (chess) => chess.moves({ verbose: true }).filter((m) => load(m.after).isCheckmate());
 
-test('every puzzle has exactly one first move, and it always works', () => {
-  for (const { moves, fen, line } of PUZZLES) {
+test('every short puzzle has exactly one first move, and it always works', () => {
+  for (const { moves, fen, line } of PUZZLES.filter((puzzle) => puzzle.moves < 3)) {
     const chess = new Chess(fen);
     const name = (m) => m.from + m.to + (m.promotion ?? '');
     if (moves === 1) {
@@ -47,6 +47,29 @@ test('every puzzle has exactly one first move, and it always works', () => {
     });
     assert.deepEqual(keys.map(name), [line[0]], fen);
     for (const move of line) chess.move(move);
+    assert.ok(chess.isCheckmate(), fen);
+  }
+});
+
+// Whether the side to move can force mate in n moves by checks alone.
+const forced = (chess, n) => chess.moves({ verbose: true }).some((m) => {
+  if (!/[+#]/.test(m.san)) return false;
+  const after = load(m.after);
+  if (after.isCheckmate()) return true;
+  return n > 1 && after.moves({ verbose: true }).every((r) => forced(load(r.after), n - 1));
+});
+
+test('every long puzzle ends in mate on time, and there is no quicker way by checks', () => {
+  const long = PUZZLES.filter((puzzle) => puzzle.moves > 2);
+  assert.equal(new Set(PUZZLES.map(({ fen }) => fen)).size, PUZZLES.length);
+  for (const { moves, fen, line } of long) {
+    assert.equal(line.length, moves * 2 - 1, fen);
+    const chess = new Chess(fen);
+    line.forEach((move, i) => {
+      const left = moves - (i >> 1);
+      if (i % 2 === 0 && left > 1) assert.ok(!forced(chess, Math.min(left - 1, 3)), `${fen} ${move}`);
+      chess.move(move);
+    });
     assert.ok(chess.isCheckmate(), fen);
   }
 });

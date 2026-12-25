@@ -3,7 +3,8 @@
 // Children play too, so every player gets ads for all ages that are not personalised (see AdsPlugin.java).
 // The banner sits below the panel, never over the board, and comes with the first board, not when the
 // app opens. A full-screen ad may appear only between a finished game and the next one, and not more
-// often than ADS.interstitialMinMinutes.
+// often than ADS.interstitialMinMinutes. A rewarded ad plays only when the player asks for one, to unlock
+// a puzzle.
 
 import { Capacitor, registerPlugin } from './vendor/capacitor-core.js';
 import { ADS } from './config.js';
@@ -13,10 +14,11 @@ const Native = registerPlugin('Ads');
 export class Ads {
   constructor({ onBannerHeight = () => {} } = {}) {
     this.onBannerHeight = onBannerHeight;
-    this.begun = false;
+    this.starting = null;
     this.started = false;
     this.muted = false;
     this.interstitialReady = false;
+    this.rewarded = null; // a rewarded ad being loaded, or ready
     this.lastShown = Date.now(); // no full-screen ad in the first minutes either
   }
 
@@ -24,9 +26,12 @@ export class Ads {
     return ADS.enabled && Capacitor.isNativePlatform();
   }
 
-  async start() {
-    if (!this.available || this.begun) return;
-    this.begun = true;
+  start() {
+    if (!this.available) return Promise.resolve();
+    return this.starting ??= this.begin();
+  }
+
+  async begin() {
     try {
       await Native.start();
       this.started = true;
@@ -62,5 +67,25 @@ export class Ads {
     try { await Native.showInterstitial(); } catch { /* it could not be shown */ }
     this.lastShown = Date.now();
     this.prepareInterstitial();
+  }
+
+  // Begins to load a rewarded ad. Resolves to whether there is one.
+  prepareReward() {
+    return this.rewarded ??= this.start()
+      .then(() => Native.prepareRewarded({ adId: ADS.rewardedId }))
+      .then(() => true, () => { this.rewarded = null; return false; }); // try again the next time
+  }
+
+  // Plays a rewarded ad. Resolves to 'earned', 'closed' when it was left too early, or 'none' when there is no ad.
+  async reward() {
+    if (!await this.prepareReward()) return 'none';
+    this.rewarded = null;
+    try {
+      const { earned } = await Native.showRewarded();
+      this.lastShown = Date.now(); // the next full-screen ad waits as after any other
+      return earned ? 'earned' : 'closed';
+    } catch {
+      return 'none';
+    }
   }
 }

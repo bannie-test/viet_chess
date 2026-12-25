@@ -82,7 +82,7 @@ export class Trainer {
         ? tell(`${this.player === 'w' ? 'Son' : 'Chàm'} đi trước, chiếu hết trong {n} nước.`, { n: puzzle.moves })
         : tell(this.step.text),
       steps: puzzle ? null : lesson.steps.map((_, i) => i < at || (i === at && done)),
-      verdict: tell(verdict),
+      verdict: tell(verdict, { n: puzzle ? puzzle.moves - this.path.length : 0 }),
       right,
       done,
       last,
@@ -104,22 +104,22 @@ export class Trainer {
       return;
     }
     this.path.push(move.from + move.to + (move.promotion ?? ''));
-    if (this.puzzle) this.checkPuzzle();
+    if (this.puzzle) this.checkPuzzle(move);
     else this.checkStep(move);
   }
 
-  checkPuzzle() {
+  checkPuzzle(move) {
     const { puzzle, path, game } = this;
     if (game.chess.isCheckmate()) {
       this.finish('Chiếu hết!');
       this.onPuzzle(this.index, this.stars);
-    } else if (path.length < puzzle.moves && path[0] === puzzle.line[0]) {
+    } else if (path.length < puzzle.moves && path.at(-1) === puzzle.line[path.length * 2 - 2]) {
       game.lock(true);
-      this.show('Đúng rồi, còn một nước nữa.', true);
-      this.later(() => game.play(split(puzzle.line[1])), 500);
+      this.show('Đúng rồi, còn {n} nước nữa.', true);
+      this.later(() => game.play(split(puzzle.line[path.length * 2 - 1])), 500);
     } else {
       this.slips++;
-      this.retry('Chưa đúng, thử lại nhé.');
+      this.retry('Chưa đúng, thử lại nhé.', () => this.again(move.before));
     }
   }
 
@@ -150,10 +150,17 @@ export class Trainer {
     if (this.lesson && this.at === this.lesson.steps.length - 1) this.onLesson(this.lesson.id);
   }
 
-  retry(verdict) {
+  retry(verdict, back = () => this.load(this.at)) {
     this.game.lock(true);
     this.show(verdict);
-    this.later(() => this.load(this.at), RETRY_MS);
+    this.later(back, RETRY_MS);
+  }
+
+  // Takes back a wrong move in a puzzle, and keeps the right ones before it.
+  again(fen) {
+    this.path.pop();
+    this.game.openExercise({ fen, player: this.player });
+    this.show();
   }
 
   dragged() {

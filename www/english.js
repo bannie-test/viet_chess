@@ -11,7 +11,7 @@ export const ENGLISH = {
   'Son': 'Red', 'Chàm': 'Indigo', 'Lam': 'Blue', 'Nâu': 'Brown', 'Đỏ': 'Red', 'Đen': 'Black',
   'Dễ': 'Easy', 'Vừa': 'Medium', 'Khó': 'Hard', 'Rất khó': 'Expert',
   'Cờ vua 3d - trang phục dân gian': 'Cosplayed Chess', 'Cờ vua 3d': 'Cosplayed Chess', 'Trang phục dân gian': 'Vietnamese folk costumes',
-  'Cosplayed Chess, bản 1.0.1': 'Version 1.0.1', 'Người làm: Bannie (solo dev)': 'Made by Bannie (solo dev)',
+  'Cosplayed Chess, bản 1.0.2': 'Version 1.0.2', 'Người làm: Bannie (solo dev)': 'Made by Bannie (solo dev)',
 
   // --- opening and home ---
   'Màn mở đầu': 'Opening screen', 'Vào chơi': 'Play', 'Chọn phe': 'Choose a side', 'Hai người': 'Two players', 'Cầm {side}': 'Play {side}',
@@ -114,11 +114,16 @@ export const ENGLISH = {
   'Câu đố {n}': 'Puzzle {n}',
   '{w} đi trước, chiếu hết trong {n} nước.': ({ n }) => `{w} moves first and mates in ${n}.`,
   '{b} đi trước, chiếu hết trong {n} nước.': ({ n }) => `{b} moves first and mates in ${n}.`,
-  'Chiếu hết!': 'Checkmate!', 'Đúng rồi!': 'Well done!', 'Đúng rồi, còn một nước nữa.': 'Right, one more move.',
+  'Chiếu hết!': 'Checkmate!', 'Đúng rồi!': 'Well done!', 'Đúng rồi, còn {n} nước nữa.': ({ n }) => `Right, ${count(n, 'more move')}.`,
   'Chưa đúng, thử lại nhé.': 'Not quite, try again.', 'Hết đường đi, thử lại nhé.': 'No way on from here, try again.',
   'Câu {n}, đã giải, {stars} sao': ({ n, stars }) => `Puzzle ${n}, solved, ${count(stars, 'star')}`, 'Câu {n}, chưa giải': 'Puzzle {n}, not solved',
   'Đã giải {n} trên {all} câu. Giải ngay lần đầu, không cần gợi ý, được ba sao.': 'Solved {n} of {all}. Solve one at the first try, without a hint, for three stars.',
-  'Chiếu hết trong 1 nước': 'Mate in 1', 'Chiếu hết trong 2 nước': 'Mate in 2',
+  'Chiếu hết trong {n} nước': 'Mate in {n}', 'Câu {n}, đang khóa': 'Puzzle {n}, locked',
+  'Câu có ổ khóa mở bằng một quảng cáo ngắn. Đã mở thì chơi lại lúc nào cũng được.': 'A puzzle with a lock opens with one short ad, and then stays open.',
+  'Mở khóa câu {n}?': 'Unlock puzzle {n}?', 'Xem hết một quảng cáo ngắn để mở câu này.': 'Watch one short ad to the end to open this puzzle.',
+  'Xem quảng cáo': 'Watch the ad', 'Để sau': 'Not now', 'Đang tải quảng cáo': 'Loading the ad', 'Đã mở khóa câu {n}': 'Puzzle {n} is open',
+  'Chưa có quảng cáo để xem. Hãy kiểm tra mạng rồi thử lại sau ít phút.': 'There is no ad to watch yet. Check your connection and try again in a few minutes.',
+  'Cần xem hết quảng cáo để mở câu này': 'Watch the ad to the end to open this puzzle',
 
   // --- past games and the review ---
   'Hòa': 'Draw', 'Bạn thắng': 'You won', 'Đối thủ thắng': 'Your opponent won', 'Máy thắng': 'The computer won', 'Phe {side} thắng': '{side} won',

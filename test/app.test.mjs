@@ -466,6 +466,33 @@ describe('learning', { concurrency: 3 }, () => {
     assert.equal((await saved('puzzles'))[0], 2);
   }));
 
+  test('a long puzzle keeps the right moves after a wrong one', () => open({ start: null, store: { settings: { speed: 'tat' } } }, async ({ p, go, saved }) => {
+    const { PUZZLES } = await import('../www/puzzles.js');
+    for (const moves of [3, 5]) {
+      const index = PUZZLES.findIndex((q) => q.moves === moves);
+      const { line } = PUZZLES[index];
+      if (moves === 3) await p.click('[data-open=puzzles]');
+      await p.click(`#puzzleList button >> nth=${index}`);
+      const fen = () => p.evaluate(() => game.chess.fen());
+      const theirs = () => p.waitForFunction(() => game.canPlay);
+      await go(line[0]);
+      assert.match(await p.textContent('#verdict'), new RegExp(`còn ${moves - 1} nước`));
+      await theirs();
+      const before = await fen();
+      const wrong = await p.evaluate((right) => {
+        const m = game.chess.moves({ verbose: true }).find((x) => x.from + x.to !== right.slice(0, 4) && !x.promotion && !x.san.includes('#'));
+        return m.from + m.to;
+      }, line[2]);
+      await go(wrong);
+      await theirs();
+      assert.equal(await fen(), before);
+      for (let i = 2; i < line.length; i += 2) { await go(line[i]); if (i < line.length - 1) await theirs(); }
+      assert.equal(await p.textContent('#verdict'), 'Chiếu hết!');
+      assert.equal((await saved('puzzles'))[index], 2);
+      await p.click('#leave');
+    }
+  }));
+
   test('leaving a lesson keeps the game in progress', () => open({}, async ({ p, go, idle, moves }) => {
     await go('e2e4');
     await idle();
@@ -488,6 +515,8 @@ function fakeAndroid({ startedAgo = 0, noAds = false } = {}) {
   window.fakePlugin = async (plugin, method) => {
     if (plugin === 'Ads') window.adCalls.push(method);
     if (noAds && method === 'prepareInterstitial') throw new Error('no ad');
+    if (method === 'prepareRewarded' && noAds) throw new Error('no ad');
+    if (method === 'showRewarded') return { earned: window.watchToEnd !== false };
     if (method === 'showInterstitial') { await new Promise((r) => setTimeout(r, 50)); window.adClosed = true; }
     return {};
   };
@@ -988,8 +1017,8 @@ describe('ads', { concurrency: 3 }, () => {
     assert.ok(!(await p.evaluate(() => adCalls)).includes('showInterstitial'));
   }));
 
-  test('no ads before the first board is on screen', () => open({ start: null, init: fakeAndroid }, async ({ p, ready }) => {
-    // the whole page as in the Android app
+  // the whole page as in the Android app
+  const asAndroid = async ({ p, ready }) => {
     await p.route('**/vendor/capacitor-core.js', (route) => route.fulfill({
       contentType: 'text/javascript',
       body: `export const Capacitor = { isNativePlatform: () => true, getPlatform: () => 'android' };
@@ -998,8 +1027,72 @@ describe('ads', { concurrency: 3 }, () => {
     }));
     await p.reload();
     await ready();
+  };
+  test('no ads before the first board is on screen', () => open({ start: null, init: fakeAndroid }, async ({ p, ready }) => {
+    await asAndroid({ p, ready });
     assert.deepEqual(await p.evaluate(() => adCalls), []);
     await p.click('#start');
     await p.waitForFunction(() => adCalls.includes('showBanner'));
   }));
+
+  test('puzzles from number 10 on open with a rewarded ad, for good', () => open({ start: null, init: fakeAndroid, store: { puzzles: { 11: 1 } } }, async ({ p, ready, saved }) => {
+    await asAndroid({ p, ready });
+    const puzzle = (n) => p.locator('#puzzleList button').nth(n - 1);
+    const shows = () => p.evaluate(() => adCalls.filter((call) => call === 'showRewarded').length);
+    await p.click('[data-open=puzzles]');
+    assert.equal(await p.locator('#puzzleList .locked').count(), await p.locator('#puzzleList button').count() - 10); // 1 to 9, and 12 solved before
+    await puzzle(9).click();
+    await p.click('#leave');
+    await puzzle(10).click();
+    await p.click('#questionNo');
+    assert.ok(await p.isVisible('#puzzles'));
+    await p.evaluate(() => { window.watchToEnd = false; });
+    await puzzle(10).click();
+    await p.click('#questionYes');
+    await p.waitForFunction(() => /xem hết/.test(document.getElementById('toast').textContent));
+    assert.ok(await p.isVisible('#puzzles'));
+    assert.equal(await saved('unlocked'), null);
+    await p.evaluate(() => { window.watchToEnd = true; });
+    await puzzle(10).click();
+    await p.click('#questionYes');
+    await p.waitForSelector('#puzzles', { state: 'hidden' });
+    assert.equal(await p.textContent('#heading'), 'Câu đố 10');
+    assert.deepEqual(await saved('unlocked'), { 9: true });
+    await p.click('#leave');
+    const before = await shows();
+    await puzzle(10).click(); // open from now on
+    assert.ok(!(await p.isVisible('#puzzles')));
+    assert.equal(await shows(), before);
+  }));
+
+  test('a locked puzzle says so when there is no ad', () => open({ start: null, init: fakeAndroid }, async ({ p, ready }) => {
+    await asAndroid({ p, ready });
+    await p.evaluate(() => { const plugin = window.fakePlugin; window.fakePlugin = (name, method, options) => (method === 'prepareRewarded' ? Promise.reject(new Error('no ad')) : plugin(name, method, options)); });
+    await p.click('[data-open=puzzles]');
+    await p.locator('#puzzleList .locked').first().click();
+    await p.click('#questionYes');
+    await p.waitForFunction(() => /Chưa có quảng cáo/.test(document.getElementById('toast').textContent));
+    assert.ok(await p.isVisible('#puzzles'));
+  }));
+});
+
+describe('tablets', { concurrency: 3 }, () => {
+  const AD = 90;
+  for (const [name, viewport, locale] of [['sideways', { width: 1164, height: 777 }, 'vi-VN'], ['sideways, English', { width: 1164, height: 777 }, 'en-US'], ['upright', { width: 777, height: 1164 }, 'vi-VN']]) {
+    test(`${name}: the home screen fits above the ad, and no picture is stretched`, () => open({ start: null, opening: true, viewport, locale }, async ({ p }) => {
+      await p.waitForFunction(() => document.querySelector('#opening .flag img').naturalWidth);
+      const stretched = () => p.evaluate(() => [...document.querySelectorAll('#opening .layer img, #opening .flag img, #opening .stick')]
+        .map((img) => Math.abs(img.offsetWidth / img.offsetHeight / (img.naturalWidth / img.naturalHeight) - 1)).filter((off) => off > 0.03));
+      assert.deepEqual(await stretched(), []);
+      await p.setViewportSize({ width: viewport.height, height: viewport.width }); // turned
+      await p.waitForFunction((wide) => document.querySelector('.figure img').src.includes('large') === wide, viewport.height > viewport.width);
+      await p.waitForFunction(() => [...document.querySelectorAll('#opening img')].every((img) => img.complete));
+      assert.deepEqual(await stretched(), []);
+      await p.setViewportSize(viewport);
+      await p.evaluate((ad) => { opening.close(); document.documentElement.style.setProperty('--ad', ad + 'px'); }, AD);
+      const low = await p.evaluate((ad) => [...document.querySelectorAll('#home button, #home label, #home img')]
+        .filter((el) => el.checkVisibility() && (el.getBoundingClientRect().bottom > innerHeight - ad || el.getBoundingClientRect().height < 40)).map((el) => el.textContent), AD);
+      assert.deepEqual(low, []);
+    }));
+  }
 });

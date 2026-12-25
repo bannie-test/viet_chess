@@ -3,7 +3,7 @@
 import { Capacitor, SystemBars, SystemBarsStyle, registerPlugin } from './vendor/capacitor-core.js';
 import { Ads } from './ads.js';
 import { Clock, canMate, formatTime } from './clock.js';
-import { VOICE } from './config.js';
+import { ADS, VOICE } from './config.js';
 import { language, localSan, pageTexts, setLanguage, t } from './i18n.js';
 import { INTRO, PIECE_LESSONS, RULE_LESSONS } from './lessons.js';
 import { PUZZLES } from './puzzles.js';
@@ -789,22 +789,43 @@ function renderLessons() {
   );
 }
 
+// From number ADS.freePuzzles + 1 on, each puzzle is unlocked with a rewarded ad. Without ads nothing is locked.
+const locked = (index) => ads.available && index >= ADS.freePuzzles
+  && !store.read('puzzles')?.[index] && !store.read('unlocked')?.[index];
+
+// Offers the ad. Resolves to whether the puzzle is open now.
+async function unlock(index) {
+  if (!locked(index)) return true;
+  ads.prepareReward(); // it loads while the player reads
+  if (!await ask(t('Mở khóa câu {n}?', { n: index + 1 }), t('Xem hết một quảng cáo ngắn để mở câu này.'), t('Xem quảng cáo'), t('Để sau'))) return false;
+  toast(t('Đang tải quảng cáo'));
+  const outcome = await ads.reward();
+  if (outcome === 'earned') {
+    store.write('unlocked', { ...store.read('unlocked'), [index]: true });
+    toast(t('Đã mở khóa câu {n}', { n: index + 1 }));
+    return true;
+  }
+  toast(t(outcome === 'none' ? 'Chưa có quảng cáo để xem. Hãy kiểm tra mạng rồi thử lại sau ít phút.' : 'Cần xem hết quảng cáo để mở câu này'));
+  return false;
+}
+
 function renderPuzzles() {
   const solved = store.read('puzzles') || {};
   const card = (title, moves) => make('section', { className: 'card' }, make('h2', { textContent: title }),
     make('div', { className: 'grid' }, ...PUZZLES.flatMap((puzzle, i) => {
       if (puzzle.moves !== moves) return [];
       const stars = solved[i] || 0;
-      const button = make('button', { type: 'button', className: stars ? 'solved' : '', textContent: i + 1 },
-        make('small', { textContent: '★'.repeat(stars) }));
-      button.setAttribute('aria-label', t(stars ? 'Câu {n}, đã giải, {stars} sao' : 'Câu {n}, chưa giải', { n: i + 1, stars }));
+      const shut = locked(i);
+      const button = make('button', { type: 'button', className: stars ? 'solved' : shut ? 'locked' : '', textContent: i + 1 },
+        make('small', { textContent: '★'.repeat(stars) }, ...(shut ? [icon('i-lock')] : [])));
+      button.setAttribute('aria-label', t(stars ? 'Câu {n}, đã giải, {stars} sao' : shut ? 'Câu {n}, đang khóa' : 'Câu {n}, chưa giải', { n: i + 1, stars }));
       button.addEventListener('click', () => openPuzzle(i));
       return [button];
     })));
   $('puzzleList').replaceChildren(
     make('p', { textContent: t('Đã giải {n} trên {all} câu. Giải ngay lần đầu, không cần gợi ý, được ba sao.', { n: Object.keys(solved).length, all: PUZZLES.length }) }),
-    card(t('Chiếu hết trong 1 nước'), 1),
-    card(t('Chiếu hết trong 2 nước'), 2),
+    ...(PUZZLES.some((_, i) => locked(i)) ? [make('p', { textContent: t('Câu có ổ khóa mở bằng một quảng cáo ngắn. Đã mở thì chơi lại lúc nào cũng được.') })] : []),
+    ...[1, 2, 3, 4, 5].map((moves) => card(t('Chiếu hết trong {n} nước', { n: moves }), moves)),
   );
 }
 
@@ -814,7 +835,7 @@ async function openLesson(lesson) {
   showBoard();
 }
 async function openPuzzle(index) {
-  if (!await gameReady) return;
+  if (!await gameReady || !await unlock(index)) return;
   trainer.openPuzzle(PUZZLES[index], index);
   showBoard();
 }

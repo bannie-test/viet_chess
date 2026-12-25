@@ -28,6 +28,8 @@ import com.google.android.gms.ads.MobileAds;
 import com.google.android.gms.ads.RequestConfiguration;
 import com.google.android.gms.ads.interstitial.InterstitialAd;
 import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback;
+import com.google.android.gms.ads.rewarded.RewardedAd;
+import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback;
 
 /**
  * AdMob for a game that children play too. Every player is treated as a child: ads for all ages, never
@@ -44,6 +46,7 @@ public class AdsPlugin extends Plugin {
     private String bannerId;
     private AdView banner;
     private InterstitialAd interstitial;
+    private RewardedAd rewarded;
 
     @PluginMethod
     public void start(PluginCall call) {
@@ -183,6 +186,64 @@ public class AdsPlugin extends Plugin {
                 }
             );
             ad.show(getActivity());
+        });
+    }
+
+    /** Resolves when an ad with a reward is ready, rejects when there is none. */
+    @PluginMethod
+    public void prepareRewarded(PluginCall call) {
+        String id = call.getString("adId");
+        if (!started || id == null) {
+            call.reject("Not started");
+            return;
+        }
+        getActivity().runOnUiThread(() ->
+            RewardedAd.load(
+                getContext(),
+                id,
+                request(),
+                new RewardedAdLoadCallback() {
+                    @Override
+                    public void onAdLoaded(@NonNull RewardedAd ad) {
+                        rewarded = ad;
+                        call.resolve();
+                    }
+
+                    @Override
+                    public void onAdFailedToLoad(@NonNull LoadAdError error) {
+                        rewarded = null;
+                        call.reject(error.getMessage());
+                    }
+                }
+            )
+        );
+    }
+
+    /** Resolves when the ad has been closed, with "earned" when it was watched long enough. */
+    @PluginMethod
+    public void showRewarded(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            RewardedAd ad = rewarded;
+            rewarded = null;
+            if (ad == null) {
+                call.reject("No ad is ready");
+                return;
+            }
+            boolean[] earned = { false };
+            ad.setFullScreenContentCallback(
+                new FullScreenContentCallback() {
+                    @Override
+                    public void onAdDismissedFullScreenContent() {
+                        call.resolve(new JSObject().put("earned", earned[0]));
+                    }
+
+                    @Override
+                    public void onAdFailedToShowFullScreenContent(@NonNull AdError error) {
+                        call.reject(error.getMessage());
+                    }
+                }
+            );
+            ad.show(getActivity(), (reward) -> earned[0] = true);
         });
     }
 

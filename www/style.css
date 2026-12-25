@@ -231,8 +231,9 @@ body.ready #stage img { display: none; }
 
 /* ------------------------------------------------------- other screens --- */
 .screen {
-  position: absolute; inset: 0; z-index: 5; overflow-y: auto; scroll-padding: calc(72px + var(--top)) 0 20px; background: var(--ground);
-  padding: var(--top) var(--right) calc(24px + var(--bottom)) var(--left);
+  /* it ends above the ad and below the status bar, so that nothing scrolls behind them */
+  position: absolute; inset: var(--top) 0 var(--bottom); z-index: 5; overflow-y: auto; scroll-padding: 72px 0 20px; background: var(--ground);
+  padding: 0 var(--right) 24px var(--left);
 }
 .screen > header {
   position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 4px; padding: 6px 8px; background: var(--ground);
@@ -258,7 +259,7 @@ input[type=range] { width: 40%; height: 44px; accent-color: var(--son); }
 .setting output { width: 2.2em; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 
 /* the settings: a line of parts that stays in view, and a card for each part */
-#settings { scroll-padding-top: calc(118px + var(--top)); }
+#settings { scroll-padding-top: 118px; }
 #settingsIndex {
   position: sticky; top: 60px; z-index: 1; max-width: 620px; margin: 0 auto; padding: 2px 16px 10px; display: flex; gap: 6px;
   overflow-x: auto; scrollbar-width: none; background: var(--ground);
@@ -330,21 +331,52 @@ input[type=range] { width: 40%; height: 44px; accent-color: var(--son); }
 }
 .resume small { display: block; margin-top: 4px; color: var(--ink); font: 500 14px/1.35 'Be Vietnam Pro', Arial, sans-serif; }
 /* on a phone the other parts sit in a bar at the bottom */
-#home { padding-bottom: calc(80px + var(--bottom)); }
+#home { padding-bottom: 80px; }
 .home nav { position: fixed; left: 0; right: 0; bottom: 0; padding: 4px calc(6px + var(--right)) calc(4px + var(--bottom)) calc(6px + var(--left)); background: var(--ground); border-top: 1px solid var(--line); }
 .tiles { display: grid; grid-template-columns: repeat(4, 1fr); }
 .tiles button { flex-direction: column; justify-content: center; gap: 3px; min-height: 56px; padding: 4px 0; font-size: 13px; font-weight: 600; line-height: 1.2; }
 .links { display: flex; flex-wrap: wrap; gap: 0 24px; font-weight: 600; }
 .links a, .links button { display: inline-flex; align-items: center; min-height: 48px; padding: 0; border: 0; background: none; color: var(--son); text-decoration: underline; }
-@media (min-width: 820px) {
-  .home { grid-template-columns: 1fr 1fr; gap: 24px 48px; padding-top: 36px; }
-  .home .banner { display: block; }
-  .home .cover { max-height: none; margin-top: 12px; }
-  .home .form { grid-column: 2; grid-row: 1 / span 2; align-content: start; }
-  #home { padding-bottom: calc(24px + var(--bottom)); }
-  .home nav { position: static; padding: 0; border: 0; }
-  .tiles { grid-template-columns: repeat(2, 1fr); gap: 10px; }
-  .tiles button { flex-direction: row; justify-content: flex-start; gap: 12px; min-height: 64px; padding: 10px 14px; border: 2px solid var(--edge); border-radius: 12px; font: 400 21px/1.1 var(--display); }
+/* on a tablet the board grows into whatever room is left */
+@media (min-width: 600px) {
+  .home { min-height: 100%; }
+  .home .banner { display: flex; flex-direction: column; align-items: stretch; min-height: 0; }
+  .home .cover { flex: 1 1 0; height: 0; min-height: 150px; max-height: none; }
+}
+@media (min-width: 600px) and (max-aspect-ratio: 1/1) {
+  .home { max-width: 720px; grid-template-rows: minmax(0, 1fr) auto; }
+  .home h1 { text-align: center; }
+}
+/* held sideways: the board on the left, everything to tap on the right */
+@media (min-width: 760px) and (min-aspect-ratio: 1/1) {
+  #home { display: grid; padding-bottom: 12px; }
+  .home {
+    width: 100%; max-width: 1280px; min-height: min(100%, 780px); align-self: center; padding: 12px 24px 0; gap: 14px clamp(20px, 3vw, 48px);
+    grid-template: 'board setup' minmax(0, 1fr) 'board join' auto 'board nav' auto / minmax(0, 1fr) minmax(0, 1.1fr);
+  }
+  .home:has(#resume:not([hidden])) { grid-template-areas: 'board setup' 'board join' 'resume nav'; }
+  .home .banner { grid-area: board; }
+  .home h1 { font-size: clamp(38px, 5.6vw, 72px); }
+  .home h1:lang(en) { font-size: clamp(34px, 4.9vw, 62px); }
+  .home .form { display: contents; }
+  #resume { grid-area: resume; }
+  #setup { grid-area: setup; justify-content: space-between; }
+  #join { grid-area: join; }
+  .home nav { grid-area: nav; position: static; padding: 0; border: 0; }
+  .tiles { gap: 8px; }
+  .tiles button { min-height: 64px; padding: 6px 4px; border: 2px solid var(--edge); border-radius: 12px; font-size: 14px; }
+  .home .segments:not(.times) label > span { padding: 4px 8px; }
+}
+@media (min-width: 760px) and (min-aspect-ratio: 1/1) and (max-height: 700px) {
+  .home { padding-top: 4px; gap: 10px 24px; }
+  .home h1 { font-size: 40px; }
+  .home h1:lang(en) { font-size: 36px; }
+  .home .card { padding: 8px 14px 4px; }
+  .home .field { padding: 0 0 6px; }
+  .home .field legend { padding: 0; font-size: 15px; }
+  .home .segments label > span { min-height: 42px; }
+  .home .play { min-height: 50px; margin: 2px 0 6px; font-size: 26px; }
+  .tiles button, .resume { min-height: 56px; padding-block: 2px; }
 }
 
 .join { display: flex; gap: 8px; padding-bottom: 8px; }
@@ -366,6 +398,18 @@ input[type=range] { width: 40%; height: 44px; accent-color: var(--son); }
 .grid small { display: block; margin-top: 4px; height: 14px; font: 600 13px/1 'Be Vietnam Pro', Arial, sans-serif; letter-spacing: 1px; }
 .grid button.solved { background: var(--son); color: var(--on-son); }
 .empty { padding: 12px 0 16px; }
+
+.grid button.locked { color: var(--ink); border-style: dashed; }
+.grid button.locked svg { width: 15px; height: 15px; color: var(--son); }
+
+/* wide screens: the cards in two columns */
+@media (min-width: 900px) {
+  :is(#learn, #puzzles, #history, #settings) .column, #settingsIndex { max-width: 1120px; padding-inline: 24px; }
+  #lessonList, #puzzleList, #settingsList { display: block; columns: 2; column-gap: 20px; }
+  :is(#lessonList, #puzzleList, #settingsList) > * { break-inside: avoid; margin-bottom: 20px; }
+  #puzzleList > p { column-span: all; margin-bottom: 14px; }
+  #historyList { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
+}
 
 /* -------------------------------------------------------------- dialogs --- */
 dialog {
@@ -449,14 +493,26 @@ dialog .stack { display: grid; gap: 10px; }
 .materials { grid-area: materials; margin-top: 10px; }
 @media (hover: hover) { .drum:hover .stick { transform: rotate(29deg); } }
 
-/* wide screens: the kings on either side of the title and the drum */
+/* wide screens: broader pictures, with the title above and the drum between them. Their upper inner corners are
+   empty, which leaves room for the title. opening.js picks the pictures by the same shape of the screen. */
 @container (min-aspect-ratio: 11/10) {
   #opening .layout {
-    --u: clamp(0.5px, min((100cqh - 20px) / 520, 100cqw / 860), 2.4px);
-    grid-template: 'left title right' auto 'left drum right' auto 'left sides right' auto 'left materials right' auto / minmax(0, 1fr) minmax(0, max(330px, calc(400 * var(--u)))) minmax(0, 1fr);
+    --u: clamp(0.5px, min((100cqw - var(--left) - var(--right) - 16px) / 712, (100cqh - var(--top) - var(--bottom) - 96px) / 296), 2.6px);
+    align-content: space-evenly; justify-content: center; column-gap: 0;
+    grid-template: 'left title right' auto 'left drum right' auto 'choices choices choices' auto / auto calc(192 * var(--u)) auto;
   }
-  .figure { align-self: end; margin: 0 calc(8 * var(--u)); }
-  .drum { margin: calc(20 * var(--u)) 0 calc(56 * var(--u)); }
+  #opening h1 { justify-self: center; white-space: nowrap; }
+  #opening h1 span:first-child { font-size: calc(66 * var(--u)); }
+  #opening h1 span:last-child { font-size: calc(35 * var(--u)); }
+  #opening h1:lang(en) span:first-child { font-size: calc(52 * var(--u)); }
+  .figure { align-self: end; width: calc(260 * var(--u)); height: calc(286 * var(--u)); margin: 0; }
+  .flag { left: 1.33%; top: 5.5%; width: 37.67%; height: 31.21%; }
+  .figure.b .flag { left: 61%; }
+  .drum { margin: calc(12 * var(--u)) 0 calc(46 * var(--u)); }
+  .choices { grid-area: choices; max-width: min(480px, 50cqw - 8px); margin: 12px 0 0; padding: 0 6px; }
+  .choices .plain-button { font-size: clamp(14px, 2.3cqw, 20px); }
+  .sides { transform: translateX(-50%); }
+  .materials { transform: translateX(50%); }
 }
 
 /* printed one colour after another, like a woodcut */

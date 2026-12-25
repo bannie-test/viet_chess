@@ -28,7 +28,10 @@ export class Opening {
   constructor(root, { material, side, onMaterial, onSide, onDrum, onLeave }) {
     Object.assign(this, { root, material, side, onMaterial, onSide, onDrum, onLeave });
     this.calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    this.size = Math.min(innerWidth, innerHeight) * devicePixelRatio > 1500 ? 'large' : 'small';
+    // the pictures come in two shapes, for tall and for wide screens; style.css switches at the same point
+    this.wide = matchMedia('(min-aspect-ratio: 11/10)');
+    this.turned = () => this.print();
+    this.wide.addEventListener('change', this.turned);
     this.build();
     this.others = [...document.body.children].filter((el) => el !== root && !el.inert);
     for (const el of this.others) el.inert = true;
@@ -74,14 +77,15 @@ export class Opening {
 
   // Puts the pictures of the material in place and prints them again, colour by colour.
   async print() {
-    const { material, root, size } = this;
+    const { material, root } = this;
+    const size = this.wide.matches ? 'large' : 'small';
     const url = (name) => new URL(`./opening/${material}-${name}.webp`, import.meta.url).href;
     const pictures = [['.figure.w .layer img', `king-w-${size}`], ['.figure.b .layer img', `king-b-${size}`],
       ['.figure.w .flag img', `flag-w-${size}`], ['.figure.b .flag img', `flag-b-${size}`], ['.skin img', 'drum'], ['.stick', 'stick']];
     this.mark();
     const loaded = pictures.map(([, name]) => Object.assign(new Image(), { src: url(name) }).decode().catch(() => {}));
     await Promise.race([Promise.all(loaded), wait(4000)]);
-    if (this.material !== material || this.closed) return;
+    if (this.material !== material || this.closed || this.beaten || this.wide.matches !== (size === 'large')) return;
     for (const [where, name] of pictures) for (const img of root.querySelectorAll(where)) img.src = url(name);
     root.classList.remove('printing');
     void root.offsetWidth; // starts the animations over
@@ -138,6 +142,7 @@ export class Opening {
   close() {
     if (this.closed) return;
     this.closed = true;
+    this.wide.removeEventListener('change', this.turned);
     this.reveal();
     this.root.hidden = true;
     this.root.replaceChildren(); // frees the pictures
